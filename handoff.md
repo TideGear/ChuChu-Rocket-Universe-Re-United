@@ -17,7 +17,7 @@ First launch: testing left the saved display setting at **1280x720 fullscreen**.
 3. The engine is Unity's official Windows IL2CPP player, same version as the game: 2018.4.7f1 (`b9a993fd1334`).
 4. `tools/convert_assets.py` converts the data. Shaders go Metal source -> HLSL (`msl2hlsl.py`) -> DXBC (`dxc.py`) -> Unity's D3D11 container (`shaderconv.py`, `blob.py`).
 
-The supplied iOS build (1.3.0, ARM64) is newer but unused; the Mac build was chosen because it is already x86-64.
+The supplied iOS build (1.3.0, ARM64) is newer but unused; the Mac build was chosen because it is already x86-64. Known differences, a non-exhaustive list, are in [docs/mac-vs-ios.md](docs/mac-vs-ios.md).
 
 ## Commands (Git Bash, project root)
 
