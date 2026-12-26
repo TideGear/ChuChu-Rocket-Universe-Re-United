@@ -41,9 +41,10 @@ The identity message has room for a Game Center signature. Re-United reports Gam
 
 ## Playing without SEGA's servers
 
+- **Against the computer:** lobbies have a `FillWithCPU` setting and the computer players' code is in the game, but a match still needs a server.
 - **Same device (hotseat):** no evidence found.
 - **Local network:** no evidence found in the menus or text. The code contains Unity's old networking library, which includes LAN classes, but nothing we saw uses it.
-- **Replacement server:** would have to be written. The message formats can be read from the code; the match rules the server applied would have to be worked out.
+- **Replacement server:** would have to be written, and looks feasible. The message fields suggest the server mostly relays player commands while each game simulates the match itself; not confirmed in the code yet. The plan is in [handoff.md](../handoff.md#next-task-a-local-server-for-multiplayer).
 
 ## What Re-United had wrong, now fixed
 

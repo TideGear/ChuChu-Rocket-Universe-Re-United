@@ -75,9 +75,46 @@ Only our own code is committed. `Original Game Files/`, `work/`, `build/` and `g
 
 ## Next steps
 
+### Next task: a local server for multiplayer
+
+**Goal:** network play between PCs without SEGA's servers. One person runs a small server program; the others connect to that PC and enter the lobby code. **Status: planned, nothing written.** Background: [docs/multiplayer.md](docs/multiplayer.md).
+
+**Why it looks feasible.** The message fields suggest the server mostly relays: each game sends its player's commands tagged with a frame number (`BattleClientUpdate`), the server returns the combined set (`BattleServerUpdate`), and each game simulates the match itself. This was read from class and field names only. Confirm it in `Game.GameModeBattleMultiplayer` and `Game.GameModeBattle` before building on it.
+
+**Build it in stages, and stop to reassess if stage 1 shows the idea is wrong:**
+
+1. **One copy, against computer players.** Get a single game through login and a lobby into a match using `FillWithCPU`, and finish it.
+2. **Two copies on one PC.** Same lobby, same match, compare the scores each copy reports. Check first whether two copies can run at once: they share one save folder.
+3. **Two PCs on a local network.**
+
+**What the server has to do:**
+
+- *Gatekeeper:* answer with JSON `code` and `server`.
+- *Game server* (`GameServerAPI`): `clientAuth/login`, then create, join, match and cancel, returning `BattleUrl`, `BattleAuth` and `LobbyCode`.
+- *Lobby* (`BattleServerAPI.Lobby*`, over WebSocket): details, join, leave, kick, host change, teams, settings, start.
+- *Match* (`BattleServerAPI.Battle*`): load, ready, start with its clock, per-frame updates, synchronise, bonuses, scores, finish, result.
+
+**Find out first:**
+
+- The byte format of the messages (the `encode` / `decode` methods) and the message ids (`MessageClassFactory`).
+- The login result's `GameDefinitions`: level sets, battle settings, and bonus odds and durations. Not yet checked whether the real values are in the game files. If not, they must be estimated, and marked as estimates.
+- Whether `DevJoin` (name and id only) is still accepted by the game's own flow, which would avoid needing Game Center.
+- Whether the game accepts plain `http` / `ws` addresses. If not, the local server needs a certificate the game will accept. Do not turn off certificate checks for real servers.
+- What the server decided by itself: frame timing, bonus choice, late or missing players, end of round.
+
+**Pointing the game at it:** redirect in our runtime (`src/net.cpp`), as an option that is off by default. The recompiled game code does not need changing.
+
+**Risks:**
+
+- All copies must calculate exactly the same match. Use the same Re-United build everywhere; mixing with the original Mac or iOS app is not a goal.
+- Server timing rules are not in the client and will take trial and error.
+- One PC and one copy of the game per player. This does not add same-screen play.
+- Playing over the internet might work later with the same server. Not part of this task.
+
+### Other work
+
 1. Play with real mouse and keyboard, then with an XInput pad.
 2. Run at 3840x2160 and confirm the actual render size, frame rate and the Graphics Options page. Make native resolution the default.
 3. Check Quit, Alt+Tab and window close, and explain the run that ended by itself.
 4. Play further: several levels in each world, watching both logs for exceptions and missing imports.
-5. Decide what the Multiplayer button should do while SEGA's game server name does not exist (leave the game's own message, or write a replacement server).
-6. Package a clean folder (no logs, no test runtime) and run `setup.sh` from an empty `work/`.
+5. Package a clean folder (no logs, no test runtime) and run `setup.sh` from an empty `work/`.
