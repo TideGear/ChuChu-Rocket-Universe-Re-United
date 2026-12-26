@@ -1,6 +1,6 @@
-# ChuChu Rocket! Universe on Windows: handoff
+# ChuChu Rocket! Universe Re-United: handoff
 
-Last updated 2026-12-26. Goal: a static recompilation of the Mac game that runs perfectly on the owner's PC (Windows 10, Ryzen 9 7950X, RTX 3060, 3840x2160).
+Last updated 2026-12-26. **ChuChu Rocket! Universe Re-United** is a static recompilation of the Mac version of ChuChu Rocket! Universe. Goal: a build that runs perfectly on the owner's PC (Windows 10, Ryzen 9 7950X, RTX 3060, 3840x2160).
 
 ## Status
 

@@ -1,4 +1,5 @@
 #!/bin/bash
+# ChuChu Rocket! Universe Re-United
 # setup.sh : from the Mac disk image in "Original Game Files" to a playable Windows build in work/game. Run in Git Bash; safe to run again (finished steps are skipped).
 # Needs: 7-Zip, Python 3.12 (py launcher), .NET runtime for Il2CppDumper, about 6 GB of disk. Downloads about 850 MB the first time.
 set -euo pipefail; cd "$(dirname "$0")"; Z="${SEVENZIP:-/c/Program Files/7-Zip/7z.exe}"; PY=work/venv/Scripts/python.exe; mkdir -p work/dl
