@@ -13,7 +13,7 @@ First launch: testing left the saved display setting at **1280x720 fullscreen**.
 ## How it works
 
 1. `tools/recomp.py` turns the Mac 1.2.1 x86-64 `GameAssembly.dylib` into a Windows `GameAssembly.dll`. The instructions are kept; format, imports, unwinding and calling-convention boundaries are rebuilt.
-2. `src/` is `CcrRuntime.dll`: the macOS services that code expects (libc, pthread, C++ ABI, CoreFoundation), the `il2cpp_*` exports, engine-call thunks, and Windows versions of the game's own plugins (`plugins.cpp`).
+2. `src/` is `CcrRuntime.dll`: the macOS services that code expects (libc, pthread, C++ ABI, CoreFoundation), the `il2cpp_*` exports, engine-call thunks, Windows versions of the game's own plugins (`plugins.cpp`), and sockets plus the bridge to the engine's TLS library (`net.cpp`).
 3. The engine is Unity's official Windows IL2CPP player, same version as the game: 2018.4.7f1 (`b9a993fd1334`).
 4. `tools/convert_assets.py` converts the data. Shaders go Metal source -> HLSL (`msl2hlsl.py`) -> DXBC (`dxc.py`) -> Unity's D3D11 container (`shaderconv.py`, `blob.py`).
 
@@ -25,7 +25,7 @@ The supplied iOS build (1.3.0, ARM64) is newer but unused; the Mac build was cho
 |---|---|
 | `./setup.sh` | Everything from the Mac .dmg in `Original Game Files/` to a playable `work/game`. Skips finished downloads and extraction. |
 | `./build.sh` | Rebuild the code only (seconds). Copy `build/*.dll` to `work/game/` afterwards. |
-| `tests/run.sh` | All windowless checks (about 11 s). |
+| `tests/run.sh` | All windowless checks (about 14 s). |
 | `./run.sh 20` | Run windowed for 20 s. `SHOTS="10:a.png"` takes screenshots into `work/t`. |
 | `./start.sh`, `./do.sh "c 640 360" @2 +name`, `./stop.sh` | Drive a running instance with scripted input. Needs `build/test/CcrRuntime.dll` copied to `work/game/`; **put `build/CcrRuntime.dll` back afterwards.** Input commands are listed in `src/testinput.cpp`. |
 | `tools/disas.py`, `tools/mdis.py`, `tools/symlog.py`, `tools/updis.sh` | Disassemble game code by address or method name, symbolize a crash log, disassemble UnityPlayer. |
@@ -46,7 +46,11 @@ Logs are `work/game/player.log` (Unity) and `runtime.log` (this port).
 - **Controllers.** XInput pads are presented to the game as "Xbox Wireless Controller"; the code has never been run with a pad, real or scripted.
 - 3840x2160, the resolution options, window resizing, Alt+Tab, clean exit through Quit. The last test run ended by itself around when that command was interrupted, with no crash event or crash log; why is unknown.
 - Any level after the first, other worlds, long sessions, other languages in play.
-- Multiplayer. It relies on SEGA's servers (`gatekeeper.hardlightgames.com` is in the code) and was never tried beyond its data-consent page, where nothing was accepted. Managed sockets are stubbed to fail.
+- Multiplayer past the first server. **It cannot connect at present, and the cause we found is on SEGA's side** (tried 2026-12-26 with this 1.2.1 build, data-use screen accepted, same result in two runs):
+  - `gatekeeper.hardlightgames.com` answers over TLS and its certificate passes the check against the Windows store.
+  - The game then looks up `ccr.hardlightgames.com`. That name is not in the game files, so it must come from the gatekeeper's reply (the reply itself was not captured). It does not exist: no address from the system resolver, 1.1.1.1 or 8.8.8.8. The game shows "Unable to Connect".
+  - So login, matchmaking, WebSocket traffic and a real match are untested. The iOS 1.3.0 app may be sent to another server; not tried.
+  - The game also pings Amazon region hosts; at least six of those pings failed in the engine log. Not investigated.
 
 ## Known differences and open questions
 
@@ -79,5 +83,5 @@ Only our own code is committed. `Original Game Files/`, `work/`, `build/` and `g
 2. Run at 3840x2160 and confirm the actual render size, frame rate and the Graphics Options page. Make native resolution the default.
 3. Check Quit, Alt+Tab and window close, and explain the run that ended by itself.
 4. Play further: several levels in each world, watching both logs for exceptions and missing imports.
-5. Decide what the Multiplayer button should do if the servers are gone.
+5. Decide what the Multiplayer button should do while SEGA's game server name does not exist (leave the game's own message, or write a replacement server).
 6. Package a clean folder (no logs, no test runtime) and run `setup.sh` from an empty `work/`.

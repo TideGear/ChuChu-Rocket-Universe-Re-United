@@ -19,7 +19,7 @@ static int derr(int e) {
   switch (e) { case EAGAIN: return 35; case EDEADLK: return 11; case ENAMETOOLONG: return 63; case ENOLCK: return 77; case ENOSYS: return 78; case ENOTEMPTY: return 66;
     case EILSEQ: return 92; default: return e < 35 ? e : 5; }
 }
-static int fail(int e) { t_errno = e; return -1; }
+static int fail(int e) { t_errno = e; return -1; } int rt_fail(int e) { return fail(e); }
 static int cerr() { return fail(derr(errno)); }
 static int werr() { DWORD e = GetLastError(); return fail(e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND || e == ERROR_INVALID_NAME ? 2 : e == ERROR_ACCESS_DENIED || e == ERROR_SHARING_VIOLATION ? 13 : e == ERROR_ALREADY_EXISTS || e == ERROR_FILE_EXISTS ? 17 : e == ERROR_DIR_NOT_EMPTY ? 66 : 5); }
 
@@ -224,14 +224,14 @@ static SV int m_open(const char* p, int fl, int mode) {
   HANDLE h = CreateFileW(rt_wpath(p).c_str(), acc, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, disp, FILE_ATTRIBUTE_NORMAL, nullptr); if (h == INVALID_HANDLE_VALUE) return werr();
   int fd = _open_osfhandle((intptr_t)h, _O_BINARY | (fl & 8 ? _O_APPEND : 0) | ((fl & 3) == 0 ? _O_RDONLY : 0)); if (fd < 0) { CloseHandle(h); return fail(24); } return fd;
 }
-static SV int m_close(int fd) { if (fd == FD_RANDOM) return 0; return _close(fd) ? cerr() : 0; }
-static SV i64 m_read(int fd, void* b, size_t n) { if (fd == FD_RANDOM) { RtlGenRandom(b, (ULONG)n); return n; } int r = _read(fd, b, (unsigned)std::min<size_t>(n, 1 << 30)); return r < 0 ? cerr() : r; }
-static SV i64 m_write(int fd, const void* b, size_t n) { if (fd == 1 || fd == 2) { rt_log("stdout: %.*s", (int)n, (const char*)b); return n; } int r = _write(fd, b, (unsigned)std::min<size_t>(n, 1 << 30)); return r < 0 ? cerr() : r; }
+static SV int m_close(int fd) { if (fd >= NET_BASE) return net_close(fd); if (fd == FD_RANDOM) return 0; return _close(fd) ? cerr() : 0; }
+static SV i64 m_read(int fd, void* b, size_t n) { if (fd >= NET_BASE) return net_read(fd, b, n); if (fd == FD_RANDOM) { RtlGenRandom(b, (ULONG)n); return n; } int r = _read(fd, b, (unsigned)std::min<size_t>(n, 1 << 30)); return r < 0 ? cerr() : r; }
+static SV i64 m_write(int fd, const void* b, size_t n) { if (fd >= NET_BASE) return net_write(fd, b, n); if (fd == 1 || fd == 2) { rt_log("stdout: %.*s", (int)n, (const char*)b); return n; } int r = _write(fd, b, (unsigned)std::min<size_t>(n, 1 << 30)); return r < 0 ? cerr() : r; }
 static SV i64 m_lseek(int fd, i64 o, int w) { i64 r = _lseeki64(fd, o, w); return r < 0 ? cerr() : r; }
 static SV int m_ftruncate(int fd, i64 n) { return _chsize_s(fd, n) ? cerr() : 0; }
 static SV int m_dup(int fd) { int r = _dup(fd); return r < 0 ? cerr() : r; } static SV int m_dup2(int a, int b) { return _dup2(a, b) ? cerr() : b; }
-static SV int m_pipe(int* p) { return _pipe(p, 65536, _O_BINARY) ? cerr() : 0; }
-static SV int m_fcntl(int, int, i64) { return 0; } static SV int m_ioctl(int, u64, void*) { return fail(25); } static SV int m_isatty(int) { return 0; }
+static SV int m_pipe(int* p) { return net_pipe(p); }
+static SV int m_fcntl(int fd, int c, i64 a) { return fd >= NET_BASE ? net_fcntl(fd, c, a) : 0; } static SV int m_ioctl(int fd, u64 rq, void* p) { return fd >= NET_BASE ? net_ioctl(fd, rq, p) : fail(25); } static SV int m_isatty(int) { return 0; }
 static SV int m_access(const char* p, int m) { DWORD a = GetFileAttributesW(rt_wpath(p).c_str()); if (a == INVALID_FILE_ATTRIBUTES) return werr(); return (m & 2) && (a & FILE_ATTRIBUTE_READONLY) && !(a & FILE_ATTRIBUTE_DIRECTORY) ? fail(13) : 0; }
 static SV int m_mkdir(const char* p, int) { return CreateDirectoryW(rt_wpath(p).c_str(), nullptr) ? 0 : werr(); } static SV int m_rmdir(const char* p) { return RemoveDirectoryW(rt_wpath(p).c_str()) ? 0 : werr(); }
 static SV int m_unlink(const char* p) { return DeleteFileW(rt_wpath(p).c_str()) ? 0 : werr(); }
@@ -245,11 +245,6 @@ static SV int m_closedir(DDir* d) { FindClose(d->h); delete d; return 0; }
 static SV FILE* m_fopen(const char* p, const char* m) { std::wstring wm = rt_wide(m); if (!strchr(m, 'b')) wm += L'b'; FILE* f = _wfopen(rt_wpath(p).c_str(), wm.c_str()); if (!f) cerr(); return f; }
 static SV int m_fclose(FILE* f) { return fclose(f); } static SV int m_fflush(FILE* f) { return fflush(f); } static SV size_t m_fread(void* b, size_t s, size_t n, FILE* f) { return fread(b, s, n, f); }
 static SV size_t m_fwrite(const void* b, size_t s, size_t n, FILE* f) { return fwrite(b, s, n, f); } static SV int m_fseeko(FILE* f, i64 o, int w) { return _fseeki64(f, o, w); } static SV i64 m_ftello(FILE* f) { return _ftelli64(f); }
-
-// ---------------------------------------------------------------- sockets: the game talks to the network through the Unity engine, not through managed sockets
-template <int N> static SV int nosock() { static bool once; if (!once) { once = true; rt_log("managed socket call #%d is not supported by this port", N); } return fail(50); }
-static SV int m_getaddrinfo(const char* h, const char*, const void*, void** o) { rt_log("getaddrinfo(%s) not supported", h ? h : ""); *o = nullptr; return 8; } static SV int m_getifaddrs(void** o) { *o = nullptr; return 0; } static SV void m_nop(void*) {} static SV int m_zero() { return 0; }
-static SV u32 m_if_nametoindex(const char*) { return 0; }
 
 // ---------------------------------------------------------------- pthreads
 typedef SV void* (*svstart)(void*);
@@ -298,6 +293,7 @@ static SV void* m_getsect(const u8* mh, const char* seg, const char* sect) {
   for (; n--; p += *(u32*)(p + 4)) if (*(u32*)p == 0x19 && !strncmp((char*)p + 8, seg, 16)) { u32 k = *(u32*)(p + 64); for (const u8* s = p + 72; k--; s += 80) if (!strncmp((char*)s, sect, 16)) return (void*)s; }
   return nullptr;
 }
+static SV int m_zero() { return 0; } static SV int m_notty() { return fail(25); }
 static std::string base(const char* p) { const char* s = strrchr(p, '/'); std::string b = s ? s + 1 : p; size_t d = b.find('.'); return d == b.npos ? b : b.substr(0, d); }
 static SV void* m_dlopen(const char* p, int) { if (!p) return (void*)1; std::string b = base(p); for (const char* k : {"HLMacCore", "macOSControllerPlugin", "__Internal", "CoreFoundation", "CFNetwork", "libc", "libSystem", "MonoPosixHelper"}) if (b == k) return (void*)1; rt_log("dlopen(%s) -> not available", p); return nullptr; }
 static SV void* m_dlsym(void*, const char* n) { std::string s = std::string("_") + n; void* r = rt_find(s.c_str()); if (!r) r = img_export(s.c_str()); if (!r) rt_log("dlsym(%s) -> not available", n); return r; } static SV int m_dlclose(void*) { return 0; }
@@ -312,7 +308,7 @@ const Sym g_libc[] = {
   MF(getenv), MF(setenv), MF(unsetenv), E("__NSGetEnviron", m_NSGetEnviron), E("__NSGetExecutablePath", m_NSGetExecutablePath), MF(abort), MF(exit), MF(atexit), E("___cxa_atexit", m_zero), E("_pthread_atfork", m_zero), E("___assert_rtn", m_assert), MF(getpid), MF(getpagesize), MF(gethostname), MF(getdomainname), MF(uname), MF(proc_name), MF(sysconf), MF(sysctl), MF(getrlimit), MF(getrusage), MF(sigaction), MF(signal), MF(setlocale), MF(newlocale), MF(freelocale), MF(backtrace), E("___stack_chk_fail", m_stack_chk_fail), E("___stack_chk_guard", &g_guard),
   MF(gmtime), MF(localtime), MF(mktime), MF(strftime), MF(time), MF(clock), MF(gettimeofday), MF(mach_absolute_time), MF(mach_timebase_info), MF(nanosleep), MF(sched_yield), MF(mmap), MF(munmap), MF(mprotect),
   E("_stat$INODE64", m_stat), E("_lstat$INODE64", m_stat), E("_fstat$INODE64", m_fstat), MF(open), MF(close), MF(read), MF(write), MF(lseek), MF(ftruncate), MF(dup), MF(dup2), MF(pipe), MF(fcntl), MF(ioctl), MF(isatty), MF(access), MF(mkdir), MF(rmdir), MF(unlink), MF(getcwd), MF(readlink), E("_opendir$INODE64", m_opendir), E("_readdir$INODE64", m_readdir), MF(closedir), MF(fopen), MF(fclose), MF(fflush), MF(fread), MF(fwrite), MF(fseeko), MF(ftello),
-  E("_tcflush", m_zero), E("_tcgetattr", nosock<90>), E("_tcsetattr", nosock<91>), E("_accept", nosock<1>), E("_connect", nosock<2>), E("_getsockopt", nosock<3>), E("_setsockopt", nosock<4>), E("_poll", nosock<5>), E("_select$1050", nosock<6>), E("_recvfrom", nosock<7>), E("_recvmsg", nosock<8>), E("_send", nosock<9>), E("_sendmsg", nosock<10>), E("_shutdown", nosock<11>), E("_socket", nosock<12>), E("_getnameinfo", nosock<13>), E("_inet_ntop", nosock<14>), E("_inet_pton", nosock<15>), MF(getaddrinfo), E("_freeaddrinfo", m_nop), MF(getifaddrs), E("_freeifaddrs", m_nop), MF(if_nametoindex),
+  E("_tcflush", m_zero), E("_tcgetattr", m_notty), E("_tcsetattr", m_notty),
   MF(pthread_self), MF(pthread_create), MF(pthread_detach), MF(pthread_equal), E("_pthread_get_stackaddr_np", m_stackaddr), E("_pthread_setname_np", m_setname), E("_pthread_setcancelstate", m_zero), E("_pthread_attr_init", m_zero), E("_pthread_attr_destroy", m_zero), E("_pthread_key_create", m_key_create), E("_pthread_key_delete", m_key_delete), E("_pthread_getspecific", m_getspecific), E("_pthread_setspecific", m_setspecific),
   E("_pthread_mutexattr_init", m_mutexattr_init), E("_pthread_mutexattr_destroy", m_zero), E("_pthread_mutexattr_settype", m_mutexattr_settype), E("_pthread_mutex_init", m_mutex_init), E("_pthread_mutex_destroy", m_zero), E("_pthread_mutex_lock", m_mutex_lock), E("_pthread_mutex_unlock", m_mutex_unlock), E("_pthread_cond_init", m_cond_init), E("_pthread_cond_destroy", m_zero), E("_pthread_cond_signal", m_cond_signal), E("_pthread_cond_broadcast", m_cond_broadcast), E("_pthread_cond_wait", m_cond_wait), E("_pthread_cond_timedwait", m_cond_timedwait), E("_pthread_cond_timedwait_relative_np", m_cond_timedwait_rel),
   E("_pthread_rwlock_init", m_rw_init), E("_pthread_rwlock_destroy", m_zero), E("_pthread_rwlock_rdlock", m_rw_rd), E("_pthread_rwlock_wrlock", m_rw_wr), E("_pthread_rwlock_unlock", m_rw_un), E("_mach_task_self_", &g_task), MF(mach_thread_self), E("_mach_port_deallocate", m_zero), MF(thread_suspend), MF(thread_resume), MF(thread_get_state),

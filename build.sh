@@ -4,10 +4,10 @@ set -e; cd "$(dirname "$0")"; export PATH="$PWD/work/llvm/$(ls work/llvm)/bin:$P
 $PY tools/gen.py
 $PY tools/recomp.py "work/dmg/Chu Chu Rocket Universe.app/Contents/Frameworks/GameAssembly.dylib" build/GameAssembly.dll &
 FL="-std=c++20 -O2 -Wall -Wno-misleading-indentation"
-for f in src/libc src/cxx src/main src/api src/plugins gen/icalls; do o=build/$(basename $f).o; if [ ! -f $o ] || [ $f.cpp -nt $o ] || [ src/rt.h -nt $o ]; then clang++ $FL -c $f.cpp -o $o & fi; done
+for f in src/libc src/net src/cxx src/main src/api src/plugins gen/icalls; do o=build/$(basename $f).o; if [ ! -f $o ] || [ $f.cpp -nt $o ] || [ src/rt.h -nt $o ]; then clang++ $FL -c $f.cpp -o $o & fi; done
 for j in $(jobs -p); do wait $j; done
-clang++ -shared -static -o build/CcrRuntime.dll build/{libc,cxx,main,api,plugins,icalls}.o -lws2_32 -ladvapi32 -lkernel32 -lxinput1_4 -luser32 -lole32 -lshell32
+clang++ -shared -static -o build/CcrRuntime.dll build/{libc,net,cxx,main,api,plugins,icalls}.o -lws2_32 -ladvapi32 -lkernel32 -lxinput1_4 -luser32 -lole32 -lshell32
 # test build: same runtime plus the scripted input feed
 clang++ $FL -DCCR_TEST -c src/plugins.cpp -o build/plugins_t.o & clang++ $FL -DCCR_TEST -c src/testinput.cpp -o build/testinput.o & wait; mkdir -p build/test
-clang++ -shared -static -o build/test/CcrRuntime.dll build/{libc,cxx,main,api,plugins_t,testinput,icalls}.o -lws2_32 -ladvapi32 -lkernel32 -lxinput1_4 -luser32 -lole32 -lshell32
+clang++ -shared -static -o build/test/CcrRuntime.dll build/{libc,net,cxx,main,api,plugins_t,testinput,icalls}.o -lws2_32 -ladvapi32 -lkernel32 -lxinput1_4 -luser32 -lole32 -lshell32
 ls -la build/*.dll build/test/*.dll

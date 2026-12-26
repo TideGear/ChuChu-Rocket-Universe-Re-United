@@ -17,7 +17,7 @@ X void il2cpp_add_internal_call(const char* name, void* fn) {
 }
 X void* il2cpp_resolve_icall(const char* n) { rt_log("engine asked for icall %s", n); return nullptr; }
 X void il2cpp_set_find_plugin_callback(void*) {}
-X void il2cpp_unity_install_unitytls_interface(const void*) {}
+X void il2cpp_unity_install_unitytls_interface(const void* t) { REAL(il2cpp_unity_install_unitytls_interface); rt_log("engine TLS table %s", t ? "installed" : "is null"); f((u64)net_tls(t), 0, 0, 0, 0, 0); }
 X void il2cpp_set_memory_callbacks(void*) {}
 static void (*g_logcb)(const char*); static SV void logthunk(const char* s) { if (g_logcb) g_logcb(s); }
 X void il2cpp_register_log_callback(void (*cb)(const char*)) { REAL(il2cpp_register_log_callback); g_logcb = cb; f((u64)logthunk, 0, 0, 0, 0, 0); }

@@ -57,7 +57,7 @@ static LONG CALLBACK veh(EXCEPTION_POINTERS* e) {
 extern "C" __declspec(dllexport) BOOL ccr_image_main(HMODULE h, DWORD reason, void* resv, ImgHeader* hd) {
   if (reason != DLL_PROCESS_ATTACH) return TRUE;
   g_img = (u8*)h; g_hdr = hd; AddVectoredExceptionHandler(1, veh); rt_log("ChuChu Rocket! Universe runtime: image at %p, %u imports", h, hd->nbinds);
-  for (const Sym* t : {g_libc, g_cxx, g_plugins}) for (; t->name; t++) g_syms[t->name] = t->addr;
+  for (const Sym* t : {g_libc, g_cxx, g_plugins, g_net}) for (; t->name; t++) g_syms[t->name] = t->addr;
   const char* st = (char*)g_img + hd->strs; auto* ex = (ImgExport*)(g_img + hd->exports); for (u32 i = 0; i < hd->nexports; i++) g_exp[st + ex[i].name] = g_img + ex[i].rva;
   auto* b = (ImgBind*)(g_img + hd->binds); int miss = 0;
   for (u32 i = 0; i < hd->nbinds; i++) { const char* n = st + b[i].name; void* p = rt_find(n); if (!p) p = img_export(n); if (!p) { rt_log("missing import %s", n); miss++; p = trap(n); } *(u64*)(g_img + b[i].slot) = (u64)p + b[i].addend; }
