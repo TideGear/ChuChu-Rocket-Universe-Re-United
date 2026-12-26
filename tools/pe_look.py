@@ -1,0 +1,11 @@
+import sys, pefile, re
+pe = pefile.PE(sys.argv[1], fast_load=True)
+pe.parse_data_directories([pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_IMPORT'], pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_EXPORT']])
+print('base', hex(pe.OPTIONAL_HEADER.ImageBase))
+for s in pe.sections: print(s.Name, hex(s.VirtualAddress), hex(s.Misc_VirtualSize))
+print('imports', [e.dll.decode() for e in pe.DIRECTORY_ENTRY_IMPORT])
+if hasattr(pe, 'DIRECTORY_ENTRY_EXPORT'): print('exports', [e.name for e in pe.DIRECTORY_ENTRY_EXPORT.symbols][:40])
+raw = open(sys.argv[1], 'rb').read()
+need = sorted(set(m.group(0).decode() for m in re.finditer(rb'il2cpp_[a-z0-9_]+(?=\0)', raw)))
+print('il2cpp strings', len(need))
+print(' '.join(need))
