@@ -46,11 +46,7 @@ Logs are `work/game/player.log` (Unity) and `runtime.log` (this port).
 - **Controllers.** XInput pads are presented to the game as "Xbox Wireless Controller"; the code has never been run with a pad, real or scripted.
 - 3840x2160, the resolution options, window resizing, Alt+Tab, clean exit through Quit. The last test run ended by itself around when that command was interrupted, with no crash event or crash log; why is unknown.
 - Any level after the first, other worlds, long sessions, other languages in play.
-- Multiplayer past the first server. **It cannot connect at present, and the cause we found is on SEGA's side** (tried 2026-12-26 with this 1.2.1 build, data-use screen accepted, same result in two runs):
-  - `gatekeeper.hardlightgames.com` answers over TLS and its certificate passes the check against the Windows store.
-  - The game then looks up `ccr.hardlightgames.com`. That name is not in the game files, so it must come from the gatekeeper's reply (the reply itself was not captured). It does not exist: no address from the system resolver, 1.1.1.1 or 8.8.8.8. The game shows "Unable to Connect".
-  - So login, matchmaking, WebSocket traffic and a real match are untested. The iOS 1.3.0 app may be sent to another server; not tried.
-  - The game also pings Amazon region hosts; at least six of those pings failed in the engine log. Not investigated.
+- Multiplayer past the first server. **It cannot connect at present:** SEGA's gatekeeper answers, but `ccr.hardlightgames.com`, the next server, has no DNS record. Login, matchmaking and matches are untested. All findings: [docs/multiplayer.md](docs/multiplayer.md).
 
 ## Known differences and open questions
 
