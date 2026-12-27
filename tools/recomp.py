@@ -115,6 +115,13 @@ while len(ccr) % 16: ccr.append(0xCC)
 entry = len(ccr); ccr.extend(b'\x4C\x8D\x0D' + b'\0' * 4 + b'\xFF\x25' + b'\0' * 4)
 while len(ccr) % 16: ccr.append(0xCC)
 pers = len(ccr); ccr.extend(b'\xFF\x25' + b'\0' * 4)
+# Route the one GameplayControllerManager.OnUpdate call through our input
+# adapter. It calls the original with the same ABI before checking the keys.
+site = 0x43c377
+if mem[site] != 0xe8 or site + 5 + struct.unpack_from('<i', mem, site + 1)[0] != 0x43a6b0:
+    raise ValueError("Unrecognized gameplay update call")
+controls = len(ccr); ccr.extend(b'\xFF\x25' + b'\0' * 4)
+struct.pack_into('<i', mem, site + 1, CCR + controls - (site + DELTA + 5))
 
 RD = al(CCR + len(ccr), 0x1000); rd = bytearray()
 def put(b, a=8):
@@ -127,10 +134,13 @@ for o in fixh: struct.pack_into('<I', xd, o, CCR + pers)
 xr = put(bytes(xd), 4)
 # imports: CcrRuntime.dll!ccr_image_main, ccr_personality
 n1 = put(b'\0\0ccr_image_main\0', 2); n2 = put(b'\0\0ccr_personality\0', 2); dn = put(b'CcrRuntime.dll\0', 2)
-ilt = put(struct.pack('<3Q', n1, n2, 0)); iat = put(struct.pack('<3Q', n1, n2, 0))
+n3 = put(b'\0\0ccr_gameplay_update\0', 2)
+imports = struct.pack('<4Q', n1, n2, n3, 0)
+ilt = put(imports); iat = put(imports)
 imp = put(struct.pack('<5I', ilt, 0, 0, dn, iat) + b'\0' * 20, 4)
 struct.pack_into('<i', ccr, entry + 3, hdr - (CCR + entry + 7)); struct.pack_into('<i', ccr, entry + 9, iat - (CCR + entry + 13))
 struct.pack_into('<i', ccr, pers + 2, iat + 8 - (CCR + pers + 6))
+struct.pack_into('<i', ccr, controls + 2, iat + 16 - (CCR + controls + 6))
 # exports (forwarders)
 names = sorted(n[1:] for n in ex if n.startswith('_il2cpp_'))
 exo = al(len(rd), 16); exr = RD + exo; rd.extend(b'\0' * (exo - len(rd)))
@@ -155,7 +165,7 @@ secs = [(b'.mtext', DELTA, text.vs, bytes(mem[:text.fs]), 0x60000020), (b'.mdata
 size = al(RL + len(rl), 0x1000); FA = 0x200; hsz = 0x400
 dos = bytearray(0x80); dos[:2] = b'MZ'; struct.pack_into('<I', dos, 0x3c, 0x80)
 coff = struct.pack('<HHIIIHH', 0x8664, len(secs), 0, 0, 0, 240, 0x2022)
-dirs = [(0, 0)] * 16; dirs[0] = (exr, exs); dirs[1] = (imp, 40); dirs[3] = (PD, len(pd)); dirs[5] = (RL, len(rl)); dirs[12] = (iat, 24)
+dirs = [(0, 0)] * 16; dirs[0] = (exr, exs); dirs[1] = (imp, 40); dirs[3] = (PD, len(pd)); dirs[5] = (RL, len(rl)); dirs[12] = (iat, len(imports))
 opt = struct.pack('<HBBIIIII', 0x20b, 14, 0, al(text.vs, FA), al(data.fs, FA), 0, CCR + entry, DELTA) + struct.pack('<QIIHHHHHHIIIIHHQQQQII', BASE, 0x1000, FA, 6, 0, 0, 0, 6, 0, 0, size, hsz, 0, 2, 0x160, 0x100000, 0x1000, 0x100000, 0x1000, 0, 16) + b''.join(struct.pack('<II', *d) for d in dirs)
 assert len(opt) == 240
 sh = b''; fo = hsz; blob = b''

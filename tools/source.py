@@ -1,0 +1,152 @@
+"""Inspect an owner's game locally. Only the Windows build needs 7-Zip for DMG input."""
+import argparse
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+from lan_protocol import Reader
+
+DEFS = "Game Definitions/game_definitions.bytes"
+MAC_CODE = "51b8f326b3772ab12bd591bb9e3033e68dcac68ea23226853fccdc1fbf0dcffd"
+MAC_METADATA = "320a46af72edb8497a785ff79011c59f706c4de66eaee7be2ca09937f4cf92fa"
+RULESET = "6f5e74e67b0d7c8db79703d13330d73ca79f27501513b55b5634543dadcf3a07"
+SOURCE_ERRORS = (OSError, ValueError, RuntimeError, zipfile.BadZipFile,
+                 plistlib.InvalidFileException, subprocess.CalledProcessError)
+
+
+def ruleset(data):
+    # Map packs, bonus definitions and rules drive the simulation. The fourth
+    # field lists cloud regions, which vary by edition and are unused on LAN.
+    fields = Reader(data).message("Definitions")
+    digest = hashlib.sha256(json.dumps(fields[:3], separators=(",", ":")).encode()).hexdigest()
+    if digest != RULESET:
+        raise ValueError("Unrecognized multiplayer maps or rules. Ruleset SHA-256 " + digest)
+    return fields[:3]
+
+
+def disk_image(path):
+    exe = os.getenv("SEVENZIP", "C:/Program Files/7-Zip/7z.exe")
+    if not Path(exe).is_file():
+        raise ValueError("Install 7-Zip or set SEVENZIP to the path to 7z.exe.")
+    with path.open("rb") as stream:
+        key = hashlib.file_digest(stream, "sha256").hexdigest()[:16]
+    cache = Path("work/sources").resolve() / key
+    if not cache.exists():
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=cache.parent) as tmp:
+            dest = Path(tmp) / "image"
+            subprocess.run([exe, "x", "-y", "-o" + str(dest), str(path.resolve()),
+                            "-ir!*.app/Contents/Info.plist", "-ir!*.app/Contents/Resources/Data/*",
+                            "-ir!*.app/Contents/Frameworks/GameAssembly.dylib"],
+                           check=True, stdout=subprocess.DEVNULL)
+            dest.rename(cache)
+    apps = [p.parent.parent for p in cache.rglob("*.app/Contents/Info.plist")]
+    if len(apps) != 1:
+        raise ValueError("Expected one Mac app in the DMG. Select the extracted .app folder.")
+    return apps[0]
+
+
+@contextmanager
+def bundle(path):
+    """Read fixed members only. Never execute the app or extract an IPA."""
+    if path.is_dir():
+        def read(name, limit):
+            p = path / name
+            if not p.is_file() or p.stat().st_size > limit:
+                raise ValueError("Missing or oversized " + name)
+            return p.read_bytes()
+        yield read, (path / "Contents").is_dir()
+    elif path.suffix.lower() == ".ipa":
+        with zipfile.ZipFile(path) as archive:
+            apps = [n.rsplit("/", 1)[0] + "/" for n in archive.namelist()
+                    if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", n, re.I)]
+            if len(apps) != 1:
+                raise ValueError("Expected one application under Payload in the IPA.")
+            def read(name, limit):
+                key = apps[0] + name
+                matches = [f for f in archive.infolist() if f.filename == key]
+                if len(matches) != 1 or matches[0].file_size > limit:
+                    raise ValueError("Missing, duplicate or oversized " + name)
+                return archive.read(matches[0])
+            yield read, False
+    else:
+        raise ValueError("Choose the .app folder, .ipa or Mac .dmg.")
+
+
+def read_definitions(path):
+    if path.suffix.lower() == ".bytes":
+        return path.read_bytes()
+    if path.suffix.lower() == ".dmg":
+        path = disk_image(path)
+    with bundle(path) as (read, mac):
+        folder = "Contents/Resources/Data/StreamingAssets/" if mac else "Data/Raw/"
+        return read(folder + DEFS, 1048576)
+
+
+def inspect_source(path):
+    if path.suffix.lower() == ".dmg":
+        path = disk_image(path)
+    with bundle(path) as (read, mac):
+        info = plistlib.loads(read("Contents/Info.plist" if mac else "Info.plist", 1048576))
+        if not isinstance(info, dict):
+            raise ValueError("Invalid application Info.plist.")
+        base = "Contents/Resources/Data/" if mac else "Data/"
+        defs = read(base + ("StreamingAssets/" if mac else "Raw/") + DEFS, 1048576)
+        report = dict(platform="macOS" if mac else "iOS", version=info.get("CFBundleShortVersionString"),
+                      build=info.get("CFBundleVersion"), bundle=info.get("CFBundleIdentifier"))
+        try:
+            ruleset(defs)
+            report["server"] = "supported"
+        except ValueError as exc:
+            report["server"] = str(exc)
+        report["windows"] = "iOS ARM64 client conversion is not implemented"
+        if mac:
+            code = read("Contents/Frameworks/GameAssembly.dylib", 128 << 20)
+            metadata = read(base + "il2cpp_data/Metadata/global-metadata.dat", 64 << 20)
+            report["code_sha256"] = hashlib.sha256(code).hexdigest()
+            report["metadata_sha256"] = hashlib.sha256(metadata).hexdigest()
+            reason = "supported"
+            if report["code_sha256"] != MAC_CODE or report["metadata_sha256"] != MAC_METADATA:
+                reason = "Unrecognized Mac code or metadata. The Windows port needs the tested 1.2.1 layout."
+            elif read(base + "globalgamemanagers", 16 << 20)[20:31] != b"2018.4.7f1\0":
+                reason = "Expected Unity 2018.4.7f1 game data."
+            elif report["server"] != "supported":
+                reason = report["server"]
+            else:
+                for name in ("level0", "resources.assets", "sharedassets0.assets", "globalgamemanagers.assets"):
+                    if not (path / base / name).is_file():
+                        reason = "Missing Mac game data file " + name
+                        break
+            report["windows"] = reason
+        return path.resolve(), report, defs
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("--resolve", action="store_true", help="Print the compatible Windows source path")
+    args = parser.parse_args()
+    try:
+        path, report, _ = inspect_source(args.source)
+        if not args.resolve:
+            print(json.dumps(report, indent=2))
+        elif report["windows"] != "supported":
+            raise ValueError(report["windows"])
+        else:
+            print((path / "Contents").as_posix())
+    except SOURCE_ERRORS as exc:
+        print("wrong-input game", exc, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

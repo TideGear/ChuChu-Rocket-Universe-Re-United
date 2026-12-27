@@ -198,6 +198,7 @@ static SV void* m_mmap(char* a, size_t n, int pr, int fl, int fd, i64 off) {
   char* r = (char*)VirtualAlloc(nullptr, n, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE); if (!r) { fail(12); return (void*)-1; }
   if (fl & 1 && pr & 2) rt_log("warning: writable shared mapping requested; changes will not reach the file");
   for (size_t d = 0; d < n;) { OVERLAPPED o{}; o.Offset = (DWORD)(off + d); o.OffsetHigh = (off + d) >> 32; DWORD g = 0; if (!ReadFile(fdh(fd), r + d, (DWORD)std::min<size_t>(n - d, 1 << 28), &g, &o) || !g) break; d += g; }
+  if (!off) net_local_metadata(r, n);
   DWORD x; if (!(pr & 2)) VirtualProtect(r, n, prot(pr), &x); return r;
 }
 static SV int m_munmap(char* a, size_t n) { MEMORY_BASIC_INFORMATION m; n = (n + 4095) & ~(size_t)4095; if (VirtualQuery(a, &m, sizeof m) && m.AllocationBase == a && m.RegionSize <= n && VirtualFree(a, 0, MEM_RELEASE)) return 0; VirtualFree(a, n, MEM_DECOMMIT); return 0; }

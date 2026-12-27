@@ -12,8 +12,7 @@ def serialized(f):
 
 def convert(src, dst):
     import UnityPy
-    try: from shaderconv import convert_shader, convert_compute
-    except ImportError: convert_shader = convert_compute = None
+    from shaderconv import convert_shader, convert_compute
     from UnityPy.enums import BuildTarget
     env = UnityPy.load(src); top = env.file; notes = []
     sfs = list(serialized(top)) if top is not None else []

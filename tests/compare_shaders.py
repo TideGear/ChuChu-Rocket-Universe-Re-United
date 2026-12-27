@@ -1,7 +1,7 @@
 """For every shader: converted passes must have the same programs, keywords and bindings as the Mac ones."""
 import sys,os,collections,struct; sys.path.insert(0,'tools')
 from concurrent.futures import ProcessPoolExecutor
-S='work/dmg/Chu Chu Rocket Universe.app/Contents/Resources/Data'; D='work/game/ChuChu Rocket Universe_Data'
+S=os.getenv('CCR_APP', 'work/dmg/Chu Chu Rocket Universe.app/Contents')+'/Resources/Data'; D='work/game/ChuChu Rocket Universe_Data'
 def shaders(p):
     import UnityPy
     try: return {o.path_id:o.read_typetree() for o in UnityPy.load(p).objects if o.type.name=='Shader'}

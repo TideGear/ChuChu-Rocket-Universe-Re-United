@@ -2,7 +2,7 @@
 import sys,os,struct,collections,UnityPy,lz4.block; sys.path.insert(0,'tools')
 from concurrent.futures import ProcessPoolExecutor
 import blob as B, msl2hlsl as M
-R='work/dmg/Chu Chu Rocket Universe.app/Contents/Resources'
+R=os.getenv('CCR_APP', 'work/dmg/Chu Chu Rocket Universe.app/Contents')+'/Resources'
 def job(p):
     c=collections.Counter()
     try: env=UnityPy.load(p)

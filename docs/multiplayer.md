@@ -1,12 +1,38 @@
-# Multiplayer: what we know
+# Local multiplayer
 
-**This list is not exhaustive.** It records what two connection attempts and a look through the code turned up on 2026-12-26, using Re-United (built from Mac 1.2.1). Anything not mentioned is unchecked. The original Mac app and the iOS app were never run.
+Run **Multiplayer.cmd** after setup on each Windows PC. A direct launch of the game executable still uses the original network configuration. The local server uses unencrypted HTTP and WebSockets on TCP 27890. Keep it on a trusted private network. Do not forward the port to the internet.
 
-## In short
+1. **Solo** starts a loopback server. Select Multiplayer, Create a Game, fill empty seats with CPUs and start.
+2. **Host** binds the server to the host PC's private IPv4 address. Choose the address of the adapter shared with your guests. Use Create a Game and share the four-letter lobby code and the host address. Keep the console and host game open.
+3. **Join** takes the host's private IPv4 address. In Multiplayer join the lobby with its code. Up to four seats are available, one game instance per human player. Quick Match can also match clients on this server.
 
-- Multiplayer cannot connect at present. SEGA's first server answers, but the next server the game looks for has no DNS record.
-- The game shows "Unable to Connect: Unable to connect to multiplayer. Please check your internet settings and try again."
-- The original Mac 1.2.1 app would probably fail the same way. That is an inference, not a test.
+If a guest cannot connect, check that everyone uses the same address and game build. Check whether the host firewall allows inbound TCP 27890 on the private network and whether Wi-Fi isolates devices. If the port is busy, close the previous host before starting another. The lobby code is for finding the room. Anyone who can reach the server can attempt to join.
+
+## Command line
+
+```bat
+Multiplayer.cmd solo
+Multiplayer.cmd host 192.168.1.20
+Multiplayer.cmd join 192.168.1.20
+```
+
+Replace the example address with the host's address. To run the server separately, use Python 3.12 and your own compatible game definitions.
+
+```bat
+py -3.12 tools/lan_server.py --bind 192.168.1.20 --source "D:\Games\My Copy.ipa"
+```
+
+All players then use Join at launch. One creates the lobby in the game. The server also accepts a Mac DMG, either app directory, or the definitions file. With no arguments it uses the local Windows build on loopback. Use `--seconds 30` for a short development round.
+
+## Verified locally
+
+Two clients on one Windows PC used separate saves, exchanged arrow placements, ran matches with and without CPU players, switched maps, played teams and reached results. A full two-minute run included ten bonuses. Quick Match reached results too. Physical LAN latency, four human players, disconnect recovery and cross-platform clients remain untested. This is network play with separate clients. There is no split-screen mode.
+
+The launcher sets `CCR_LAN` for its child. The runtime changes the gatekeeper URL in the in-memory metadata copy and directs regional probes to loopback. The server supplies local sessions and lobbies, combines commands into frame updates and schedules bonuses using the owner's rules. Clients run the simulation. The original TLS bridge and certificate checks remain available for normal launches. This feature does not guarantee that every unrelated service in the game stays offline.
+
+## Original service investigation
+
+The following notes describe direct launches before the local server existed. They record observations from the tested Windows port in December 2026.
 
 ## What happens when you press Multiplayer
 
@@ -38,30 +64,3 @@ Read from the code and its names, not seen working:
 Message names are in the `GameServerAPI` classes of the Il2CppDumper output (`work/dump/dump.cs`).
 
 The identity message has room for a Game Center signature. Re-United reports Game Center as "not signed in", so a real server might refuse the login. Untested.
-
-## Playing without SEGA's servers
-
-- **Against the computer:** lobbies have a `FillWithCPU` setting and the computer players' code is in the game, but a match still needs a server.
-- **Same device (hotseat):** no evidence found.
-- **Local network:** no evidence found in the menus or text. The code contains Unity's old networking library, which includes LAN classes, but nothing we saw uses it.
-- **Replacement server:** would have to be written, and looks feasible. The message fields suggest the server mostly relays player commands while each game simulates the match itself; not confirmed in the code yet. The plan is in [handoff.md](../handoff.md#next-task-a-local-server-for-multiplayer).
-
-## What Re-United had wrong, now fixed
-
-Until 2026-12-26 this port could not have connected to anything: we had wrongly assumed the game did not use its own sockets, and they were stubbed to fail. `src/net.cpp` now provides:
-
-- BSD sockets on Winsock, with macOS constants, structures and error numbers.
-- A bridge to the Windows engine's own TLS library. Certificate checks stay on.
-
-`tests/net.cpp` checks the sockets against a local echo server on IPv4 and IPv6 and is part of `tests/run.sh`. The TLS bridge was only exercised by the gatekeeper connection. Long-lived WebSocket connections are untested. System proxy settings are not supported.
-
-## Privacy
-
-- The data-use choice is saved as ALLOW on the test PC. The game says it can be changed in Settings.
-- Login was never reached, so no player profile is expected to have been created on SEGA's servers.
-
-## Not tried
-
-- Connecting as iOS 1.3.0, which might be given a different server.
-- Capturing the gatekeeper's reply.
-- Whether the missing DNS record is permanent. No SEGA announcement was looked for.

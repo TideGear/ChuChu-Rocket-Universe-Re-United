@@ -1,0 +1,47 @@
+"""Build a Windows launcher ZIP from an explicit list of project sources."""
+import json
+from pathlib import Path
+import subprocess
+import zipfile
+
+from launcher import BUILD_FILES, ROOT
+
+FILES = [
+    *BUILD_FILES, "README.md", "docs/roadmap.md", "docs/multiplayer.md",
+    "Multiplayer.cmd", "CutLevels.cmd", "tools/launcher.py", "tools/android.py", "src/board.cpp",
+    "docs/cut-levels.md",
+    "tools/build.py", "src/launcher.cpp", "recomplauncher.json", ".decompbuddy.json",
+]
+
+
+def package():
+    build = ROOT / "build"
+    build.mkdir(exist_ok=True)
+    exe = build / "ReUnited.exe"
+    compiler = next((ROOT / "work/llvm").glob("*/bin/clang++.exe"))
+    subprocess.run([compiler, "-O2", "-static", "-municode", "-s", "-Wl,--no-insert-timestamp",
+                    ROOT / "src/launcher.cpp", "-o", exe], check=True)
+    out = build / "ReUnited-windows-x64.zip"
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name in FILES:
+            path = ROOT / name
+            if (not path.resolve().is_relative_to(ROOT) or path.stat().st_size > 1024 * 1024
+                    or path.suffix not in (".txt", ".cmd", ".py", ".cpp", ".h", ".sh", ".json", ".md")):
+                raise ValueError(name)
+            text = path.read_text(encoding="utf-8")
+            if "\0" in text:
+                raise ValueError(name)
+            if name.endswith(".json"):
+                json.loads(text)
+            if name.endswith(".cmd"):
+                text = text.replace("\n", "\r\n")
+            z.writestr(name, text)
+        z.write(exe, exe.name)
+    with zipfile.ZipFile(out) as z:
+        if z.testzip() or z.namelist() != [*FILES, exe.name]:
+            raise ValueError("ZIP verification failed")
+        print(out, len(z.namelist()), "entries,", out.stat().st_size, "bytes")
+
+
+if __name__ == "__main__":
+    package()

@@ -1,0 +1,50 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "ChuChu Rocket! Universe Re-United",
+  "repo": "TideGear/ChuChu-Rocket-Universe-Re-United",
+  "inputs": [{
+    "id": "game",
+    "role": "game",
+    "label": "Mac 1.2.1 disk image or app folder",
+    "help": "The Mac edition includes 271 extra cut-level bundles. Some may not load. Select your own .dmg or extracted .app. Install Git for Windows, 7-Zip, Python 3.12 with py and Tk and the x64 .NET 6 runtime first.",
+    "formats": [{"type": "file", "extensions": ["dmg"]}, {"type": "folder"}]
+  }],
+  "prepare": {
+    "program": ["ReUnited.exe"],
+    "args": ["--prepare", "{input:game}"],
+    "label": "Building your Windows game locally",
+    "done": [
+      "{data}/port/work/game/ChuChu Rocket Universe.exe",
+      "{data}/port/work/game/UnityPlayer.dll",
+      "{data}/port/work/game/GameAssembly.dll",
+      "{data}/port/work/game/CcrRuntime.dll",
+      "{data}/port/work/game/ChuChu Rocket Universe_Data/globalgamemanagers"
+    ]
+  },
+  "start": {"program": ["ReUnited.exe"], "opens": "game"},
+  "saves": ["{data}/saves"],
+  "settings": [
+    {
+      "id": "network",
+      "label": "Play mode",
+      "in": "args",
+      "choices": [
+        {"label": "Local CPU opponents", "args": []},
+        {"label": "Host a LAN game", "args": ["--mode", "host"]},
+        {"label": "Join a LAN game", "args": ["--mode", "join"]},
+        {"label": "Cut levels (experimental)", "args": ["--cut"]}
+      ]
+    },
+    {
+      "id": "display",
+      "label": "Display",
+      "in": "args",
+      "choices": [
+        {"label": "Game settings", "args": []},
+        {"label": "Windowed 1280 x 720", "args": ["--windowed"]}
+      ]
+    }
+  ],
+  "system": {"windows": {"version": "10", "graphics": {"d3d11": "11.0"}}}
+}

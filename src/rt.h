@@ -24,6 +24,7 @@ int rt_fail(int darwinErrno);             // set errno for the recompiled code, 
 enum { NET_BASE = 0x10000, NET_MAX = 1024 };   // descriptor numbers of sockets (net.cpp)
 int net_close(int fd); i64 net_read(int fd, void* b, size_t n); i64 net_write(int fd, const void* b, size_t n); int net_fcntl(int fd, int cmd, i64 arg); int net_ioctl(int fd, u64 rq, void* p); int net_pipe(int* p);
 const void* net_tls(const void* engine);  // engine's TLS function table -> the same table callable by recompiled code
+void net_local_metadata(char* data, size_t size);
 void rt_log(const char* fmt, ...);
 void* rt_find(const char* name);          // runtime symbol (leading underscore) or null
 void* img_export(const char* name);       // recompiled image export (leading underscore) or null

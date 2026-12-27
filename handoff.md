@@ -6,9 +6,38 @@ Last updated 2026-12-26. **ChuChu Rocket! Universe Re-United** is a static recom
 
 **The game boots, renders, plays sound, saves, and the first Story Mode level has been completed with three stars.** It is not yet "perfect": see [Not tested](#not-tested) and [Next steps](#next-steps).
 
-Run it: `work/game/ChuChu Rocket Universe.exe`. The release runtime is installed there. No clean, packaged folder exists yet.
+Run `Multiplayer.cmd` or `CutLevels.cmd`. The release runtime is installed in `work/game`. Build a tools-only ZIP with `tools/package.py`.
 
 First launch: testing left the saved display setting at **1280x720 fullscreen**. For native resolution, use Settings > Graphics Options > Native (untested), or start once with `-screen-width 3840 -screen-height 2160 -screen-fullscreen 1`.
+
+## Checkpoint for the next session
+
+**Stop here after the Windows and data-import milestone.** Two local game clients completed matches. The installed release DLLs matched `build/` when checked. Mouse hover placement and camera changes are in that build. No game, extracted assets, screenshots, converted binaries, private media or save files belong in Git or in the launcher ZIP.
+
+The owner wants native Android from **either** a Mac copy alone or an iOS copy alone. Leave the phone unchanged. The earlier read-only device check showed an ARM64-only Galaxy S25 Ultra running Android 17. No compatibility layer, app install, game copy or device changes were made. No mobile testing is authorized by that earlier check. The data-use choice was authorized for local game tests only.
+
+### Multiplayer and controls
+
+- Read [the player guide](docs/multiplayer.md). `Multiplayer.cmd` wraps `tools/multiplayer.py`. The host holds the asyncio server for the lifetime of the player. Use solo for loopback. Two-PC testing should use the host's private IPv4 address and TCP 27890. Traffic is cleartext and the four letters identify the lobby. Avoid public exposure. Direct launches without `CCR_LAN` still use the legacy route whose second DNS lookup failed.
+- `src/libc.cpp` calls `net_local_metadata` on the private mapping. `src/net.cpp` targets the local gatekeeper and redirects region probes. `tools/lan_protocol.py` handles messages. `tools/lan_server.py` implements login, matchmaking, four-seat lobbies, CPU fill, settings, teams, host changes, frame updates, bonuses and results. It reads rules locally. The battle command uses gameplay ID `0xD09CD371`. Using the place-arrow enum alone caused clients to silently ignore human placements.
+- Live scripted runs on one PC included solo vs CPUs, a 120-second two-client match with two CPUs and ten bonuses, then after the command fix a two-human first-to-two run with input on both sides and a second map, teams and Quick Match. Some tests used `--seconds` to shorten rounds. Local evidence under `work/t/` includes `first-full.log`, `lan.log`, `lan-arrows.png` and `lan-results.png`. Watch for occasional TMP font exceptions, missing roulette audio and post-processing warnings. Test two physical PCs next, including arrow agreement, results and leaving mid-round.
+- `tools/recomp.py` redirects the gameplay update call into `src/plugins.cpp`. Hover a tile and press WASD or an arrow key. Q/E rotate. Shift with directions moves the camera where supported. Scroll or -/= zoom. The game still checks projection, arrow availability and camera orientation. All eight placement keys were exercised through the test input feed, plus Q rotation and a puzzle check. See `work/t/hover.log`, `extra.log` and `open-sesame-keys.png`. Physical input, E independently and controller behavior still need hands-on checks. The in-game help screen is unchanged.
+- `CCR_SAVE_DIR` redirects the persistent path for the launcher and cut levels. The test runtime additionally supports `CCR_TEST_SAVE` and `CCR_INPUT` for scripted profiles. Keep each test instance in its own save directory. Do not copy the test runtime into a release.
+
+### Cut levels and previews
+
+- Read [cut-level notes and duplicate pairs](docs/cut-levels.md). `tools/check_maps.py` compares against an extracted iOS .app. The six zones have 18 visible graphs, 167 story links, 163 unique Story definitions and 21 regular multiplayer maps. None select the extra 271 Mac bundles. The mode split from their information references is 225 puzzle, 28 challenge, 14 battle, three boss battle and one unknown. Fourteen match the measured gameplay fields of selectable boards and four match other shared files.
+- Run `CutLevels.cmd --audit` to refresh `work/level-audit.json`, then `CutLevels.cmd`. The Tk selector listed 412 rows. Search for Clockwise Box showed its two variants and one repair. Battle filtering showed 15 entries including one repair. The preview build and saves live under `work/cut/`. A fresh launch restages the selected board, restoring the previously changed file. Both internal Clockwise Box entries are selectable via distinct container lookups. Story previews replace the first planet thumbnail in the copy using `tools/board_preview.py`. It draws a diagram of tile geometry. Battle pack artwork remains original.
+- Tested Open Sesame with placement and Q, a Bouncy Bouncy! two-client match, and Level 96 (Repaired) to the playing board after replacing its missing information pointer and cross-zone scene. See `work/t/open-sesame-preview.png`, `open-sesame-keys.png`, `bouncy.png` and `repaired.png`. The Drop crashed at `GameEntityUnit.TriggerEvent` on both clients. Keep the warning and original. Reproduce in the isolated build before attempting a separate repair. Most repairs only remove missing scenery or correct bad references and remain unplayed.
+- `work/venv/Scripts/python.exe tests/test_cut.py` passed on all 272 diagrams and 140 serialized repair variants. This does not test completion, loading, scenery quality or every in-game thumbnail. Use the isolated copy for further coverage.
+
+### Setup, release and native Android
+
+- See [README](README.md) and [the matrix](docs/roadmap.md). `tools/source.py` inspects local .app directories, DMGs and IPAs without running them. Unknown game code must have a separately verified port profile. A renamed app with the same internal files worked. The supplied Mac build was already modified, so do not claim universal support for stock 1.2.1 copies. Compatible server rules are a separate test. Setup records the resolved Contents directory in `work/source.txt`. Keep it absolute when calling Il2CppDumper or it may open an unexpected file chooser.
+- `work/venv/Scripts/python.exe tools/package.py` builds a fresh Windows bootstrap and checks the ZIP against its explicit allowlist. The local package is `build/ReUnited-windows-x64.zip`, 42 entries, with only the launcher as an executable. Keep extracted files, tool caches and anything generated from a game private. Packaging boundaries alone do not establish legal clearance.
+- RecompLauncher and Quiver share `recomplauncher.json`. Decomp Buddy has `.decompbuddy.json` and first-run instructions. Verified the schema against the downloaded copy at `work/t/rl-schema.json`. Simulated the launcher environment in `work/t/Launcher test` with `RECOMPLAUNCHER_DATA`, local downloads and separate saves. Setup with a DMG and a repeat with a renamed .app converted 538 files without failures. Final ZIP smoke test started the loopback host and a responding Windows game, confirmed separate Primary0 and backup saves, then closed the test instance. The native launcher supports `--prepare`, `--windowed`, `--mode solo|host|join`, `--ip` and `--cut`. No launcher listing, release upload or real launcher UI test has been performed.
+- Use `work/venv/Scripts/python.exe tools/build.py android "path to copy" --boards`. NDK 28.2.13676358 compiled `src/board.cpp` for ARM64. `tools/android.py` read the Mac app independently (489 bundles, 490 graphs, 113179 tiles) and the IPA independently (218 graphs, 48276 tiles). Each output is under ignored `work/android/<platform>/`. `tests/test_boards.py` compiled the same reader for Windows and checked all 161455 tiles plus invalid data. The Android ELF header was checked. ARM execution is untested.
+- **No APK exists.** A reader and tile graphs are the first component. Next import fences, bridges, spawns, entities and conditions, then implement a native one-board render and touch test using only one edition at a time. Compare deterministic movements to the local Windows reference. The Mac relinker preserves x64 instructions. The iOS UnityFramework combines ARM64 IL2CPP and Apple player dependencies. Neither is directly usable as an Android gameplay library. The remaining platforms are roadmap entries.
 
 ## How it works
 
@@ -17,7 +46,7 @@ First launch: testing left the saved display setting at **1280x720 fullscreen**.
 3. The engine is Unity's official Windows IL2CPP player, same version as the game: 2018.4.7f1 (`b9a993fd1334`).
 4. `tools/convert_assets.py` converts the data. Shaders go Metal source -> HLSL (`msl2hlsl.py`) -> DXBC (`dxc.py`) -> Unity's D3D11 container (`shaderconv.py`, `blob.py`).
 
-The supplied iOS build (1.3.0, ARM64) is newer but unused; the Mac build was chosen because it is already x86-64. Known differences, a non-exhaustive list, are in [docs/mac-vs-ios.md](docs/mac-vs-ios.md).
+The supplied iOS build (1.3.0, ARM64) supplies rules and tile graphs. The Windows relinker needs x86-64, which the Mac build already uses. Known differences, a non-exhaustive list, are in [docs/mac-vs-ios.md](docs/mac-vs-ios.md).
 
 ## Commands (Git Bash, project root)
 
@@ -25,7 +54,7 @@ The supplied iOS build (1.3.0, ARM64) is newer but unused; the Mac build was cho
 |---|---|
 | `./setup.sh` | Everything from the Mac .dmg in `Original Game Files/` to a playable `work/game`. Skips finished downloads and extraction. |
 | `./build.sh` | Rebuild the code only (seconds). Copy `build/*.dll` to `work/game/` afterwards. |
-| `tests/run.sh` | All windowless checks (about 14 s). |
+| `tests/run.sh` | Six core checks. Run the additional level and board checks below separately. |
 | `./run.sh 20` | Run windowed for 20 s. `SHOTS="10:a.png"` takes screenshots into `work/t`. |
 | `./start.sh`, `./do.sh "c 640 360" @2 +name`, `./stop.sh` | Drive a running instance with scripted input. Needs `build/test/CcrRuntime.dll` copied to `work/game/`; **put `build/CcrRuntime.dll` back afterwards.** Input commands are listed in `src/testinput.cpp`. |
 | `tools/disas.py`, `tools/mdis.py`, `tools/symlog.py`, `tools/updis.sh` | Disassemble game code by address or method name, symbolize a crash log, disassemble UnityPlayer. |
@@ -34,8 +63,8 @@ Logs are `work/game/player.log` (Unity) and `runtime.log` (this port).
 
 ## Verified
 
-- `tests/run.sh`, 4 of 4 pass: runtime harness (exceptions, files, time zone, 2.4M objects on 8 threads with 40 forced collections, 0 corrupt); all 2,000 unique Metal programs compile; 86,392 constant offsets match the engine's tables; all 10,480 converted programs keep their keywords.
-- `setup.sh` ran successfully over the existing `work/` folder. **It has not been run from an empty one.** Both Unity installers match Unity's published MD5s; the llvm-mingw and Il2CppDumper downloads have no checksum check.
+- All six groups in `tests/run.sh` passed, covering runtime, sockets, multiplayer and three shader checks.
+- Isolated launcher setup rebuilt from cached downloads. Setup checks SHA-256 for all four downloaded tools.
 - Seen in game, windowed 1280x720 with scripted input: logos, intro, main menu, constellation map, tutorial, placing an arrow, finishing level 1, stars and unlock, Settings / Graphics / Controls / Language pages. Progress survived a restart. No exceptions in the log.
 - Sound output confirmed with a level meter (`tools/audio.ps1`), not by ear.
 - About 60 fps in a run launched with `-screen-fullscreen 1`, with one 469 ms hitch. Its resolution was not confirmed, and the saved setting afterwards was 1280x720, so do not count it as a 4K result.
@@ -46,14 +75,14 @@ Logs are `work/game/player.log` (Unity) and `runtime.log` (this port).
 - **Controllers.** XInput pads are presented to the game as "Xbox Wireless Controller"; the code has never been run with a pad, real or scripted.
 - 3840x2160, the resolution options, window resizing, Alt+Tab, clean exit through Quit. The last test run ended by itself around when that command was interrupted, with no crash event or crash log; why is unknown.
 - Any level after the first, other worlds, long sessions, other languages in play.
-- Multiplayer past the first server. **It cannot connect at present:** SEGA's gatekeeper answers, but `ccr.hardlightgames.com`, the next server, has no DNS record. Login, matchmaking and matches are untested. All findings: [docs/multiplayer.md](docs/multiplayer.md).
+- Separate physical machines. Two local clients completed multiplayer matches using the [local server](docs/multiplayer.md).
 
 ## Known differences and open questions
 
 - Game Center and iCloud always report "not signed in", so the Achievements button is greyed out and saves are local: `%USERPROFILE%\AppData\LocalLow\SEGA\ChuChu Rocket! Universe`. The current save contains test progress (level 1 done). There was no save before this work.
 - The log warns that `Hidden/PostProcessing/FinalPass` and `Uber` have a pass with "no vertex shader". The Mac data contains the same empty passes, so this is probably harmless, but it is unproven.
 - The 12 post-processing compute shaders are not converted and the engine is told compute is unsupported. No active effect found in the game's profiles needs them (ambient occlusion uses the non-compute mode; the only colour-grading profile is inactive).
-- The Controls page shows a Mac keyboard and mouse. The Mac key bindings are used on purpose: the game's own `WindowsInputBinding` lacks some of them.
+- The Controls page shows the Mac bindings. See [the README](README.md) for the additional hover keys and Q/E.
 - Earlier in development an access violation was seen inside `_Unwind_Resume` when an exception escaped into engine frames. The trigger was fixed; that path was not investigated.
 
 ## Pitfalls already paid for
@@ -75,41 +104,9 @@ Only our own code is committed. `Original Game Files/`, `work/`, `build/` and `g
 
 ## Next steps
 
-### Next task: a local server for multiplayer
+### Local multiplayer and ports
 
-**Goal:** network play between PCs without SEGA's servers. One person runs a small server program; the others connect to that PC and enter the lobby code. **Status: planned, nothing written.** Background: [docs/multiplayer.md](docs/multiplayer.md).
-
-**Why it looks feasible.** The message fields suggest the server mostly relays: each game sends its player's commands tagged with a frame number (`BattleClientUpdate`), the server returns the combined set (`BattleServerUpdate`), and each game simulates the match itself. This was read from class and field names only. Confirm it in `Game.GameModeBattleMultiplayer` and `Game.GameModeBattle` before building on it.
-
-**Build it in stages, and stop to reassess if stage 1 shows the idea is wrong:**
-
-1. **One copy, against computer players.** Get a single game through login and a lobby into a match using `FillWithCPU`, and finish it.
-2. **Two copies on one PC.** Same lobby, same match, compare the scores each copy reports. Check first whether two copies can run at once: they share one save folder.
-3. **Two PCs on a local network.**
-
-**What the server has to do:**
-
-- *Gatekeeper:* answer with JSON `code` and `server`.
-- *Game server* (`GameServerAPI`): `clientAuth/login`, then create, join, match and cancel, returning `BattleUrl`, `BattleAuth` and `LobbyCode`.
-- *Lobby* (`BattleServerAPI.Lobby*`, over WebSocket): details, join, leave, kick, host change, teams, settings, start.
-- *Match* (`BattleServerAPI.Battle*`): load, ready, start with its clock, per-frame updates, synchronise, bonuses, scores, finish, result.
-
-**Find out first:**
-
-- The byte format of the messages (the `encode` / `decode` methods) and the message ids (`MessageClassFactory`).
-- The login result's `GameDefinitions`: level sets, battle settings, and bonus odds and durations. Not yet checked whether the real values are in the game files. If not, they must be estimated, and marked as estimates.
-- Whether `DevJoin` (name and id only) is still accepted by the game's own flow, which would avoid needing Game Center.
-- Whether the game accepts plain `http` / `ws` addresses. If not, the local server needs a certificate the game will accept. Do not turn off certificate checks for real servers.
-- What the server decided by itself: frame timing, bonus choice, late or missing players, end of round.
-
-**Pointing the game at it:** redirect in our runtime (`src/net.cpp`), as an option that is off by default. The recompiled game code does not need changing.
-
-**Risks:**
-
-- All copies must calculate exactly the same match. Use the same Re-United build everywhere; mixing with the original Mac or iOS app is not a goal.
-- Server timing rules are not in the client and will take trial and error.
-- One PC and one copy of the game per player. This does not add same-screen play.
-- Playing over the internet might work later with the same server. Not part of this task.
+Use [the LAN guide](docs/multiplayer.md), [cut-level audit](docs/cut-levels.md) and [platform roadmap](docs/roadmap.md). Next checks include real LAN latency on two PCs, the remaining prototypes, and native gameplay on ARM64.
 
 ### Other work
 
@@ -117,4 +114,4 @@ Only our own code is committed. `Original Game Files/`, `work/`, `build/` and `g
 2. Run at 3840x2160 and confirm the actual render size, frame rate and the Graphics Options page. Make native resolution the default.
 3. Check Quit, Alt+Tab and window close, and explain the run that ended by itself.
 4. Play further: several levels in each world, watching both logs for exceptions and missing imports.
-5. Package a clean folder (no logs, no test runtime) and run `setup.sh` from an empty `work/`.
+5. Test launcher setup in the actual third-party apps on fresh Windows installations.

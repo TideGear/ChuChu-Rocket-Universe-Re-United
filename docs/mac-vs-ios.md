@@ -2,7 +2,7 @@
 
 **This list is not exhaustive.** It records what a quick comparison on 2026-12-26 turned up. Anything not mentioned here is unchecked, not confirmed identical. The iOS version was never run, and neither version's game logic was compared.
 
-Re-United is built from the Mac version. The iOS files are only a reference.
+Re-United is built from the Mac version. Both editions can supply multiplayer rules and tile graphs. See the [platform roadmap](roadmap.md).
 
 ## How it was compared
 
@@ -44,7 +44,7 @@ The smaller objects, which include the entity definitions, were not compared pro
 
 ## The 271 Mac-only levels
 
-**Best guess: development leftovers, not unreleased DLC.** This is inferred from names; none has been played.
+These look like development leftovers. The headings below group filenames and can differ from the game modes stored in the level data.
 
 - Many are named as tests, templates, bug examples, experiments or "wip".
 - The later iOS version contains none of them.
@@ -53,7 +53,7 @@ The smaller objects, which include the entity definitions, were not compared pro
 
 Roughly 100 have proper titles ("The Old Switcheroo", "ChuChu Frogger", "Boomerang") and may be cut or replaced puzzles. The four numbered `c07` to `c09` match the naming of shipped levels most closely.
 
-At least 251 of the 271 are named in the Mac's `metagamedata` bundle, normally as their own level-information entry. **Whether any can be reached, loaded or completed in the game is unknown.**
+At least 251 of the 271 are named in the Mac's `metagamedata` bundle, normally as their own level-information entry. None are selected by normal Story or multiplayer. See [Cut levels](cut-levels.md) for actual mode counts, test results and repairs.
 
 Groups below were assigned by name pattern, so some levels may be in the wrong one.
 

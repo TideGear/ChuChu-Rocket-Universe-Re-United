@@ -4,6 +4,39 @@
 #include <algorithm>
 #include <mutex>
 #include <vector>
+#include <string_view>
+
+// Change just the gatekeeper URL in the private mapping of IL2CPP v24
+// global-metadata.dat, before any literal is interned. Never edit the file.
+static const std::string& localHost() {
+  static const std::string host = [] {
+    const char* value = getenv("CCR_LAN");
+    if (!value || !*value) return std::string();
+    in_addr ip{};
+    if (InetPtonA(AF_INET, value, &ip) == 1) return std::string(value);
+    rt_log("CCR_LAN requires an IPv4 address, using loopback");
+    return std::string("127.0.0.1");
+  }();
+  return host;
+}
+void net_local_metadata(char* data, size_t size) {
+  auto* header = (u32*)data;
+  if (size < 24 || header[0] != 0xfab11baf || header[1] != 24 || localHost().empty()) return;
+  size_t table = header[2], bytes = header[3], strings = header[4], length = header[5];
+  if (table < 24 || table % 4 || bytes % 8 || table + bytes > strings || strings + length > size) return;
+  constexpr std::string_view gate = "https://gatekeeper.hardlightgames.com";
+  std::string url = "http://" + localHost() + ":27890";
+  for (size_t pos = table; pos + 8 <= table + bytes; pos += 8) {
+    auto* entry = (u32*)(data + pos);
+    if (entry[0] != gate.size() || entry[1] + gate.size() > length) continue;
+    char* text = data + strings + entry[1];
+    if (std::string_view(text, gate.size()) != gate || url.size() > gate.size()) continue;
+    memcpy(text, url.data(), url.size());
+    entry[0] = (u32)url.size();
+    rt_log("Local multiplayer at %s", url.c_str());
+    return;
+  }
+}
 
 // ---------------------------------------------------------------- errors
 static int werrno(int e) {  // Winsock error -> Darwin errno
@@ -117,6 +150,12 @@ static int eai(int e) { switch (e) { case 0: return 0; case WSATRY_AGAIN: return
 static SV void s_freeaddrinfo(DAi* a) { while (a) { DAi* n = a->next; free(a->canon); free(a->addr); free(a); a = n; } }
 static SV int s_getaddrinfo(const char* h, const char* sv, const DAi* hint, DAi** o) {
   start(); *o = nullptr; addrinfo hi{}, *r = nullptr; if (hint) { hi.ai_flags = hint->flags & 0x407; hi.ai_family = famw(hint->family); hi.ai_socktype = hint->type; hi.ai_protocol = hint->proto; }
+  // Regional matchmaking latency probes aren't needed on a LAN.
+  if (!localHost().empty() && h) {
+    std::string_view name(h);
+    if (name.starts_with("ec2.") && name.ends_with(".amazonaws.com")) h = "127.0.0.1";
+    if (name == "gatekeeper.hardlightgames.com") return eai(WSAHOST_NOT_FOUND);
+  }
   int e = getaddrinfo(h, sv, &hi, &r); rt_log("getaddrinfo(%s) -> %d", h ? h : "", e); if (e) return eai(e); DAi** t = o;
   for (addrinfo* i = r; i; i = i->ai_next) {
     if (i->ai_family != AF_INET && i->ai_family != AF_INET6) continue; auto* d = (DAi*)calloc(1, sizeof(DAi)); d->flags = i->ai_flags; d->family = famd(i->ai_family); d->type = i->ai_socktype ? i->ai_socktype : 1; d->proto = i->ai_protocol;

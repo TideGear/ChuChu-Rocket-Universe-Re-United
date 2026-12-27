@@ -1,8 +1,10 @@
 #!/bin/bash
 # Rebuild everything that is compiled: recompiled image, generated thunks, runtime.
 set -e; cd "$(dirname "$0")"; export PATH="$PWD/work/llvm/$(ls work/llvm)/bin:$PATH"; PY=./work/venv/Scripts/python.exe
-$PY tools/gen.py
-$PY tools/recomp.py "work/dmg/Chu Chu Rocket Universe.app/Contents/Frameworks/GameAssembly.dylib" build/GameAssembly.dll &
+APP="work/dmg/Chu Chu Rocket Universe.app/Contents"
+if [ -s work/source.txt ]; then APP=$(cygpath -u "$(cat work/source.txt)"); fi
+$PY tools/gen.py "$APP/Frameworks/GameAssembly.dylib"
+$PY tools/recomp.py "$APP/Frameworks/GameAssembly.dylib" build/GameAssembly.dll &
 FL="-std=c++20 -O2 -Wall -Wno-misleading-indentation"
 for f in src/libc src/net src/cxx src/main src/api src/plugins gen/icalls; do o=build/$(basename $f).o; if [ ! -f $o ] || [ $f.cpp -nt $o ] || [ src/rt.h -nt $o ]; then clang++ $FL -c $f.cpp -o $o & fi; done
 for j in $(jobs -p); do wait $j; done
