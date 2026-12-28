@@ -29,4 +29,11 @@ assert reported == catalog, reported ^ catalog
 for key, raw_id, title, desc in rows:
     assert raw_id.endswith(key), raw_id
     assert names[int(title)] == "ACHIEVEMENT_TITLE_" + key and names[int(desc)] == "ACHIEVEMENT_DESC_" + key, key
+# Every constellation has a medal symbol, and the game has that picture.
+symbols = dict(re.findall(r'\{"(\w+)", "(constellation_\w+)"\}', (ROOT / "src/achievements.cpp").read_text("utf-8")))
+assert {key.split("_", 2)[2] for key, *_ in rows if key.startswith("CONSTELLATION")} == set(symbols) and len(symbols) == 18
+sprites, = (ROOT / "work/game/ChuChu Rocket Universe_Data/StreamingAssets/AssetBundles/osx/common").glob("sprites-*")
+have = {path.rsplit("/", 1)[-1] for path in UnityPy.load(str(sprites)).container}
+assert not {s + ".png" for s in symbols.values()} - have, {s + ".png" for s in symbols.values()} - have
+
 print(len(rows), "achievement ids match the game's maps")

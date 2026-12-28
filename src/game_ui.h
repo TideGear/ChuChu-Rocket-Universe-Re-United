@@ -43,7 +43,7 @@ Obj invoke(void* cls, Obj self, const char* name, std::initializer_list<const vo
   auto [it, fresh] = cache.try_emplace({cls, std::string(name) + '/' + std::to_string(args.size())}, nullptr);
   if (fresh) { it->second = method(cls, name, (u32)args.size()); if (!it->second) rt_log("achievements: method %s/%d is missing", name, (int)args.size()); }
   if (!it->second) return nullptr;
-  void* a[8] = {}; size_t n = 0; for (auto* p : args) a[n++] = const_cast<void*>(p);
+  void* a[12] = {}; size_t n = 0; for (auto* p : args) a[n++] = const_cast<void*>(p);
   void* ex = nullptr; Obj r = run(it->second, self, a, &ex);
   if (ex) {
     static std::string last; char msg[512] = "";

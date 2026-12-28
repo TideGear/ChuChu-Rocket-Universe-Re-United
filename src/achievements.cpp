@@ -61,6 +61,16 @@ static const AchDef kCatalog[] = {
   {"CONSTELLATION_PERFECT_SPORTS_3", "grp.ACHIEVEMENT_TITLE_CONSTELLATION_PERFECT_SPORTS_3", 759972871, -2051512608, "It is now!", "Perfect Champions Constellation"},
 };
 
+// The symbols on the original medals.
+static const char* const kSymbols[][2] = {
+  {"SPACE_1", "constellation_chu_back"}, {"SPACE_2", "constellation_rocket_back"}, {"SPACE_3", "constellation_cheese_back"},
+  {"FOOD_1", "constellation_cake_back"}, {"FOOD_2", "constellation_apple_back"}, {"FOOD_3", "constellation_icecream_back"},
+  {"BEACH_1", "constellation_anchor_back"}, {"BEACH_2", "constellation_crab_back"}, {"BEACH_3", "constellation_palm_back"},
+  {"RETRO_1", "constellation_joystick_back"}, {"RETRO_2", "constellation_arcade_back"}, {"RETRO_3", "constellation_tv_back"},
+  {"MIXED_1", "constellation_ufo_back"}, {"MIXED_3", "constellation_crown_back"}, {"MIXED_4", "constellation_kapu_back"},
+  {"SPORTS_1", "constellation_football_back"}, {"SPORTS_2", "constellation_tennis_back"}, {"SPORTS_3", "constellation_trophy_back"},
+};
+
 static constexpr int kCatalogCount = (int)(sizeof(kCatalog) / sizeof(kCatalog[0]));
 
 struct AchState {
@@ -181,6 +191,13 @@ static void load_json_locked() {
   }
 }
 
+static AchRow row_of(int i) {
+  std::string key = kCatalog[i].key;
+  AchRow r{kCatalog[i].title_hash, kCatalog[i].desc_hash, g_state[i].unlocked, g_state[i].unlocked_at, "constellation_rocket_back", true, true};
+  for (auto& s : kSymbols) if (key.ends_with(s[0])) r.symbol = s[1], r.gold = key.find("PERFECT") != std::string::npos, r.lift_off = false;
+  return r;
+}
+
 } // namespace
 
 void ach_init_load() {
@@ -213,7 +230,7 @@ void ach_report(const char* raw_id, double progress) {
   }
   if (newly_unlocked) {
     rt_log("achievement unlocked: %s (%s)", kCatalog[idx].key, kCatalog[idx].fallback_title);
-    ach_ui_unlocked(kCatalog[idx].title_hash, kCatalog[idx].desc_hash);
+    ach_ui_unlocked(row_of(idx));
   }
 }
 
@@ -222,7 +239,7 @@ std::vector<AchRow> ach_rows() {
   load_json_locked();
   std::vector<AchRow> rows;
   for (int i = 0; i < kCatalogCount; ++i)
-    rows.push_back({kCatalog[i].title_hash, kCatalog[i].desc_hash, g_state[i].unlocked, g_state[i].unlocked_at});
+    rows.push_back(row_of(i));
   return rows;
 }
 

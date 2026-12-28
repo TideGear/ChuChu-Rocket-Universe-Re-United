@@ -1,9 +1,10 @@
 // The Achievements page and the unlock banner, built inside the game's own Unity UI from its own sprites, fonts and
-// text styles. Nothing is drawn by Windows, and no game asset is copied: everything is looked up in the running game.
+// text styles. No game asset is copied: everything is looked up in the running game. Only the medals are drawn (medal.h).
 //
 // The page uses the Settings dialog's "Support tvOS" screen, which the Mac and Windows versions never show. The dialog
 // therefore supplies the panel, the title bar, the transition and the Back button.
 #include "game_ui.h"
+#include "medal.h"
 #include <math.h>
 #include <time.h>
 #include <algorithm>
@@ -12,14 +13,54 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <tuple>
 void mp_ui_tick();                                            // multiplayer_ui.cpp
 extern void* g_canvas_set_mode;                               // api.cpp
 
 namespace {
 constexpr int kSupport = 9;                                   // SettingsPage.State.Support
 constexpr int32_t kAchievements = -413680688;                 // Strings.BUTTONS_SETTINGS_ACHIEVEMENTS
+// ---------------------------------------------------------------- the medals
+Obj medal_sprite(Medal kind) {
+  static Held made[3]; Held& h = made[(int)kind]; if (Obj o = h.get()) return o;
+  static auto mk = api<SV Obj (*)(void*)>("_il2cpp_object_new"); static auto arr = api<SV Obj (*)(void*, u64)>("_il2cpp_array_new"); static void *tex = find_il2cpp_class("UnityEngine", "Texture2D"), *col = find_il2cpp_class("UnityEngine", "Color");
+  int n = 512, rgba32 = 4, clamp = 1, keep = 32; u8 yes = 1; float unit = 100; float rect[4] = {0, 0, (float)n, (float)n}; V2 mid = kMid;   // keep: HideFlags.DontUnloadUnusedAsset
+  Obj t = mk(tex); invoke(tex, t, ".ctor", {&n, &n, &rgba32, &yes}); if (!alive(t)) return nullptr;
+  auto px = draw_medal(kind, n); Obj colors = arr(col, px.size()); for (int y = 0; y < n; y++) memcpy(colors + 0x20 + (size_t)y * n * sizeof(MedalPixel), &px[(size_t)(n - 1 - y) * n], n * sizeof(MedalPixel));   // Unity's rows start at the bottom
+  call(t, "SetPixels", {colors}); call(t, "Apply", {&yes, &yes}); call(t, "set_wrapMode", {&clamp}); call(t, "set_hideFlags", {&keep});
+  Obj s = scall("UnityEngine", "Sprite", "Create", {t, rect, &mid, &unit}); if (!alive(s)) return nullptr; call(s, "set_hideFlags", {&keep}); h.set(s); return s;
+}
+// A constellation drawing with smaller versions for smooth scaling. The atlas the sprites use has none, and both copies are
+// marked as linear for the star map's own shader, so they would come out too bright here. The graphics card copies the compressed
+// blocks from the map's texture into one marked as sRGB.
+Obj symbol_sprite(const char* name) {
+  static std::map<std::string, Held> made; Held& h = made[name]; if (Obj o = h.get()) return o;
+  Obj from = nullptr; std::string file = std::string("/") + std::string(name).substr(0, strlen(name) - 5) + ".mat";           // constellation_x_back is the main texture of constellation_x.mat
+  each_loaded("UnityEngine", "AssetBundle", [&](Obj b) {
+    if (name_of(b) != "ui/common") return false; Obj names = call(b, "GetAllAssetNames");
+    for (u64 i = 0, n = names ? *(u64*)(names + 0x18) : 0; i < n && !from; i++) {
+      Obj e = ((Obj*)(names + 0x20))[i]; if (!rt_utf8(std::wstring((wchar_t*)(e + 0x14), *(int*)(e + 0x10)).c_str()).ends_with(file)) continue;
+      Obj m = call(b, "LoadAsset(System.String,System.Type)", {e, type_of("UnityEngine", "Material")}); if (alive(m)) from = call(m, "get_mainTexture");
+    }
+    return true;
+  });
+  int size = alive(from) ? unbox<int>(call(from, "get_width")) : 0, dxt5 = 12, clamp = 1, keep = 32, zero = 0; u8 yes = 1, no = 0; if (!size || size & (size - 1)) { rt_log("achievements: %s has no texture", name); return sprite(name); }
+  static auto mk = api<SV Obj (*)(void*)>("_il2cpp_object_new"); static void* tex = find_il2cpp_class("UnityEngine", "Texture2D"); Obj t = mk(tex); invoke(tex, t, ".ctor", {&size, &size, &dxt5, &yes}); if (!alive(t)) return sprite(name);
+  call(t, "Apply", {&no, &yes}); call(t, "set_wrapMode", {&clamp}); call(t, "set_hideFlags", {&keep});
+  for (int m = 0, w = size; w >= 4; m++, w /= 2) scall("UnityEngine", "Graphics", "CopyTexture", {from, &zero, &m, &zero, &zero, &w, &w, t, &zero, &m, &zero, &zero});
+  float unit = 100, rect[4] = {0, 0, (float)size, (float)size}; V2 mid = kMid; Obj s = scall("UnityEngine", "Sprite", "Create", {t, rect, &mid, &unit}); if (!alive(s)) return sprite(name);
+  call(s, "set_hideFlags", {&keep}); h.set(s); return s;
+}
+Obj medal(Obj p, const AchRow& a, V2 at, float size) {         // at: from the middle of the left edge
+  auto picture = [](Obj t, Obj s) { Obj im = add(go_of(t), "UnityEngine.UI", "Image"); u8 off = 0; call(im, "set_sprite", {s}); call(im, "set_raycastTarget", {&off}); };
+  Obj s = medal_sprite(a.lift_off ? Medal::LiftOff : a.gold ? Medal::Gold : Medal::Silver); if (!s) return image(p, "icon_award_star", {{0, .5f}, {0, .5f}, at, {size, size}, kMid});
+  Obj t = node(p, "Medal", {{0, .5f}, {0, .5f}, at, {size, size}, kMid}); picture(t, s);
+  float x = a.lift_off ? .44f : .497f, y = a.lift_off ? .608f : .564f, half = a.lift_off ? .2025f : .225f; Obj sym = node(t, a.symbol, {{x - half, y - half}, {x + half, y + half}, {0, 0}, {0, 0}, kMid}); picture(sym, symbol_sprite(a.symbol));
+  if (a.lift_off) { V3 turn{0, 0, 39}; call(sym, "set_localEulerAngles", {&turn}); } return t;
+}
+
 // ---------------------------------------------------------------- the page
-struct Page { Held screen, root, content, thumb; float scroll = 0, target = 0, max = 0, view = 1, drag = 0; bool dragging = false; } g_page;
+struct Page { Held screen, root, area, content, thumb; float scroll = 0, target = 0, max = 0, view = 1, full = 0, drag = 0; bool dragging = false; } g_page;
 const char* const kButtons = "[Container] Settings/[Container] [AB] Main Buttons/";
 
 std::string date(int64_t at) { time_t t = (time_t)at; struct tm lt{}; char b[32] = ""; if (at > 0 && !localtime_s(&lt, &t)) strftime(b, sizeof b, "%Y-%m-%d", &lt); return b; }
@@ -48,7 +89,7 @@ void build(Obj screen, Obj content_root) {
   Obj bar = image(root, "panel_round_20px", {{0, 1}, {1, 1}, {182, -130}, {-600, 40}, kMid}, {.80f, .52f, .30f, .55f}, true);
   if (got) image(bar, "panel_round_20px", {{0, 0}, {std::max(.022f, (float)got / total), 1}, {0, 0}, {-12, -12}, kMid}, {1, .80f, .16f, 1}, true);
 
-  constexpr float top = 196, bottom = 44, side = 92, bar_w = 22, gap = 22, card_h = 178, height = 1187;
+  constexpr float top = 196, bottom = 44, side = 92, bar_w = 22, gap = 22, card_h = 178;
   Obj view = node(root, "View", {{0, 0}, {1, 1}, {0, (bottom - top) / 2}, {-2 * side, -(top + bottom)}, kMid}); add(go_of(view), "UnityEngine.UI", "Image");
   u8 hidden = 0; call(add(go_of(view), "UnityEngine.UI", "Mask"), "set_showMaskGraphic", {&hidden});                            // a stencil: RectMask2D cannot follow the panel's tilt
   int lines = (total + 1) / 2; float full = lines * (card_h + gap) + gap;
@@ -59,7 +100,7 @@ void build(Obj screen, Obj content_root) {
     Obj back = node(card, "Back", {{0, 0}, {1, 1}, {0, 0}, {0, 0}, kMid});
     if (!r.unlocked) { Obj g = add(go_of(back), "UnityEngine", "CanvasGroup"); float a = .5f; call(g, "set_alpha", {&a}); }
     clone(go_of(card_base), back);
-    image(back, r.unlocked ? "icon_award_star" : "icon_award_star_empty", {{0, .5f}, {0, .5f}, {96, 2}, {178, 178}, kMid});
+    medal(back, r, {92, -4}, 168);
     std::string when = r.unlocked ? date(r.unlocked_at) : "";
     text(card, {{0, 1}, {1, 1}, {92, -20}, {-226, 74}, {.5f, 1}}, r.unlocked ? head : body, 52, 26, Left, false, r.title);
     text(card, {{0, 0}, {1, 0}, {when.empty() ? 92.f : -12.f, 20}, {when.empty() ? -226.f : -434.f, 62}, {.5f, 0}}, body, 38, 22, Left, false, r.desc);
@@ -67,13 +108,13 @@ void build(Obj screen, Obj content_root) {
   }
   Obj track = image(view, "panel_round_8px", {{1, 0}, {1, 1}, {0, 0}, {bar_w, -2 * gap}, {1, .5f}}, {.80f, .52f, .30f, .45f}, true);
   Obj thumb = image(track, "panel_round_8px", {{0, 0}, {1, 1}, {0, 0}, {0, 0}, kMid}, {1, .55f, .10f, 1}, true);
-  g_page.view = height - top - bottom; g_page.max = std::max(0.f, full - g_page.view); g_page.scroll = g_page.target = 0; g_page.dragging = false;
+  g_page.full = full; g_page.area.set(view); g_page.scroll = g_page.target = 0; g_page.dragging = false;
   g_page.root.set(root); g_page.content.set(content); g_page.thumb.set(thumb);
 }
 bool page_visible() { Obj r = g_page.root.get(); return r && unbox<u8>(call(go_of(r), "get_activeInHierarchy")); }
 
 void page_tick(unsigned pad, float pad_y, float dt) {
-  if (!page_visible()) return;
+  if (!page_visible()) return; struct Rect { float x, y, w, h; }; g_page.view = std::max(1.f, unbox<Rect>(call(g_page.area.get(), "get_rect")).h); g_page.max = std::max(0.f, g_page.full - g_page.view);   // the height follows the window's shape
   auto key = [](int k) { return unbox<u8>(scall("UnityEngine", "Input", "GetKey(UnityEngine.KeyCode)", {&k})) != 0; };
   float v = pad_y; if (key(273) || key(119) || pad & 1) v += 1; if (key(274) || key(115) || pad & 2) v -= 1;                    // up, W, D-pad up; down, S, D-pad down
   if (key(280)) v += 2.5f; if (key(281)) v -= 2.5f; g_page.target -= std::clamp(v, -2.5f, 2.5f) * 1300 * dt;                     // Page Up, Page Down
@@ -88,7 +129,7 @@ void page_tick(unsigned pad, float pad_y, float dt) {
 }
 
 // ---------------------------------------------------------------- the banner
-struct Banner { UiText heading; std::string corner; UiText title, body; std::string icon; bool unlock; }; std::mutex g_mu; std::deque<Banner> g_queue;
+struct Banner { UiText heading; std::string corner; UiText title, body; std::string icon; bool unlock; AchRow row; }; std::mutex g_mu; std::deque<Banner> g_queue;
 Held g_banner, g_panel; float g_time;
 
 bool banner_build(const Banner& b) {
@@ -103,9 +144,11 @@ bool banner_build(const Banner& b) {
   Obj scaler = add(go, "UnityEngine.UI", "CanvasScaler"); int with_screen = 1; V2 ref{2436, 1370}; float half = .5f;
   call(scaler, "set_uiScaleMode", {&with_screen}); call(scaler, "set_referenceResolution", {&ref}); call(scaler, "set_matchWidthOrHeight", {&half});
   Obj panel = node(root, "Panel", {{1, 1}, {1, 1}, {24, 300}, {900, 214}, {1, 1}});                             // runs off the right edge, like the game's own headers
-  image(panel, "panel_header_highlight", {{0, 0}, {1, 1}, {-8, 2}, {48, 60}, kMid}, {1, 1, 1, 1}, true);
-  image(panel, "panel_header_base", {{0, 0}, {1, 1}, {0, 0}, {0, 0}, kMid}, {1, 1, 1, 1}, true);
-  image(panel, b.icon.c_str(), {{0, .5f}, {0, .5f}, {112, 4}, {b.unlock ? 250.f : 150.f, b.unlock ? 250.f : 150.f}, kMid});
+  // The game's title tab, upside down: it hangs from the top of the screen with its round corner below. The extra height hides the
+  // flat edge above the screen, also while the panel overshoots.
+  V3 flip{1, -1, 1}; constexpr float above = 90; for (auto [name, grow, x] : {std::tuple{"panel_header_highlight", V2{48, 60}, -8.f}, {"panel_header_base", V2{0, 0}, 0.f}})
+    call(image(panel, name, {{0, 0}, {1, 1}, {x, above / 2}, {grow.x, grow.y + above}, kMid}, {1, 1, 1, 1}, true), "set_localScale", {&flip});
+  if (b.unlock) medal(panel, b.row, {112, -6}, 200); else image(panel, b.icon.c_str(), {{0, .5f}, {0, .5f}, {112, 4}, {150, 150}, kMid});
   Style pale = {s.font, s.material, {1, .93f, .55f, 1}};
   text(panel, {{0, 1}, {1, 1}, {84, -20}, {-264, 46}, {.5f, 1}}, pale, 34, 18, Left, false, b.heading.id, b.heading.text);
   if (!b.corner.empty()) text(panel, {{1, 1}, {1, 1}, {-64, -20}, {200, 46}, {1, 1}}, pale, 34, 18, Right, false, 0, b.corner);
@@ -120,7 +163,7 @@ void banner_tick(float dt) {
     g_time += std::min(dt, .05f);
     if (g_time < in) { float t = g_time / in - 1; k = 1 + t * t * (2.7f * t + 1.7f); }                                           // slides in with a small overshoot, like the game's own pop-ups
     else k = 1 - std::clamp((g_time - in - stay) / out, 0.f, 1.f);
-    V2 pos{24, 300 - 348 * k}; call(panel, "set_anchoredPosition", {&pos});
+    V2 pos{24, 300 - 300 * k}; call(panel, "set_anchoredPosition", {&pos});
     if (g_time > in + stay + out) { destroy(g_banner.get()); g_banner.set(nullptr); g_panel.set(nullptr); wait = 0; }
     return;
   }
@@ -136,8 +179,8 @@ void banner_tick(float dt) {
 using SetState = SV void (*)(void*, int, int, void*, void*, void*);
 } // namespace
 
-void ach_ui_unlocked(int32_t title, int32_t desc) { std::lock_guard<std::mutex> l(g_mu); g_queue.push_back({{kAchievements, ""}, "", {title, ""}, {desc, ""}, "icon_award_star", true}); }
-void ui_banner(UiText heading, std::string corner, UiText title, UiText body, const char* icon) { std::lock_guard<std::mutex> l(g_mu); g_queue.push_back({heading, corner, title, body, icon, false}); }
+void ach_ui_unlocked(const AchRow& row) { std::lock_guard<std::mutex> l(g_mu); g_queue.push_back({{kAchievements, ""}, "", {row.title, ""}, {row.desc, ""}, "", true, row}); }
+void ui_banner(UiText heading, std::string corner, UiText title, UiText body, const char* icon) { std::lock_guard<std::mutex> l(g_mu); g_queue.push_back({heading, corner, title, body, icon, false, {}}); }
 
 void ach_ui_open() {
   Obj page = nullptr; each_loaded("Hardlight.UI", "SettingsPage", [&](Obj p) { if (!*(Obj*)(p + 0xf0) || !unbox<u8>(call(go_of(p), "get_activeInHierarchy"))) return false; page = p; return true; });

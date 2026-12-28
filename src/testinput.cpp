@@ -1,5 +1,5 @@
 // Test builds only (-DCCR_TEST): feeds mouse, keyboard and pad input to the game from a text file, so that it can be driven without touching the real devices.
-//   m x y | d | u | c x y (click) | r x y (right click) | k <KeyCode> (press) | kd/ku <KeyCode> | w n (wait n frames) | s dy (scroll) | pad <buttons hex> lx ly (held until the next pad line) | pads n (pretend n pads are connected)
+//   m x y | d | u | c x y (click) | r x y (right click) | k <KeyCode> (press) | kd/ku <KeyCode> | w n (wait n frames) | s dy (scroll) | pad <buttons hex> lx ly (held until the next pad line) | pads n (pretend n pads are connected) | ach <id> (report an achievement as done)
 #include "rt.h"
 #include <string_view>
 #include <deque>
@@ -8,7 +8,7 @@
 #include <xinput.h>
 int t_pads = -1; XINPUT_GAMEPAD t_pad;
 bool test_pad_key(int k); bool test_pad_down(int k); bool test_pad_up(int k);
-static HWND wnd();
+static HWND wnd(); void ach_report(const char* raw_id, double progress);
 // Separate save directories for simultaneous scripted LAN clients.
 static SV void* test_save_path() {
   using StringNew = SV void* (*)(const char*);
@@ -25,7 +25,8 @@ void test_tick() {
   auto then = [](std::initializer_list<std::string> x) { q.insert(q.begin(), x); }; char xy[64]; snprintf(xy, 64, "m %g %g", a, d);
   if (v == "text") { // TMP input fields consume window events, not GetKeyInt.
     for (char ch : l.substr(5)) if (ch >= ' ' && ch <= '~') PostMessageW(wnd(), WM_CHAR, ch, 1);
-  } else if (v == "m") mx = a, my = d; else if (v == "d") btn[0] = true; else if (v == "u") btn[0] = false; else if (v == "rd") btn[1] = true; else if (v == "ru") btn[1] = false;
+  } else if (v == "ach") { l.erase(l.find_last_not_of("\r\n ") + 1); ach_report(l.c_str() + 4, 100); }
+  else if (v == "m") mx = a, my = d; else if (v == "d") btn[0] = true; else if (v == "u") btn[0] = false; else if (v == "rd") btn[1] = true; else if (v == "ru") btn[1] = false;
   else if (v == "c") then({xy, "w 3", "d", "w 3", "u"}); else if (v == "r") then({xy, "w 3", "rd", "w 3", "ru"}); else if (v == "kd") keys.insert((int)a); else if (v == "ku") keys.erase((int)a);
   else if (v == "k") { std::string k = std::to_string((int)a); then({"kd " + k, "w 4", "ku " + k}); } else if (v == "w") wait_ = (int)a; else if (v == "s") scroll = a; else if (v == "pads") t_pads = (int)a;
   else if (v == "pad") { unsigned b = 0; int lx = 0, ly = 0, rx = 0, ry = 0, lt = 0, rt = 0; sscanf(l.c_str(), "%*s %x %d %d %d %d %d %d", &b, &lx, &ly, &rx, &ry, &lt, &rt); t_pad = {}; t_pad.wButtons = (WORD)b; t_pad.sThumbLX = (SHORT)lx; t_pad.sThumbLY = (SHORT)ly; t_pad.sThumbRX = (SHORT)rx; t_pad.sThumbRY = (SHORT)ry; t_pad.bLeftTrigger = (BYTE)lt; t_pad.bRightTrigger = (BYTE)rt; }
