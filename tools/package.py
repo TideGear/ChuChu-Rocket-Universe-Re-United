@@ -8,7 +8,7 @@ from launcher import BUILD_FILES, ROOT
 
 FILES = [
     *BUILD_FILES, "README.md", "docs/roadmap.md", "docs/multiplayer.md",
-    "Multiplayer.cmd", "CutLevels.cmd", "tools/launcher.py", "tools/android.py", "src/board.cpp",
+    "Play.cmd", "CutLevels.cmd", "tools/launcher.py", "tools/android.py", "src/board.cpp",
     "docs/cut-levels.md",
     "tools/build.py", "src/launcher.cpp", "recomplauncher.json", ".decompbuddy.json",
 ]

@@ -2,6 +2,7 @@
 #include "../src/net.cpp"
 #include <stdarg.h>
 #include <thread>
+uint16_t mp_start() { return 0; }                             // the lobby server is tested by test_multiplayer.py
 static int g_err, fails; int rt_fail(int e) { g_err = e; return -1; } void rt_log(const char*, ...) {}
 #define CK(x) do { if (!(x)) { printf("FAIL line %d: %s (errno %d)\n", __LINE__, #x, g_err); fails++; } } while (0)
 static void server(SOCKET l) { SOCKET c = accept(l, nullptr, nullptr); char b[4096]; int n; while ((n = recv(c, b, sizeof b, 0)) > 0) send(c, b, n, 0); closesocket(c); closesocket(l); }

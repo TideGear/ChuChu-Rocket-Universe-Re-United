@@ -1,21 +1,18 @@
 // BSD sockets for the recompiled game on Winsock (Darwin constants, structures and errno values), and the bridge to the engine's TLS library.
 #include "rt.h"
+#include "multiplayer.h"
 #include <ws2tcpip.h>
 #include <algorithm>
 #include <mutex>
 #include <vector>
 #include <string_view>
 
-// Change just the gatekeeper URL in the private mapping of IL2CPP v24
-// global-metadata.dat, before any literal is interned. Never edit the file.
+// Change just the gatekeeper URL in the private mapping of IL2CPP v24 global-metadata.dat, before any literal is interned. Never edit the file.
+// It normally leads to multiplayer.cpp in this process. CCR_LAN names the address of a separate tools/lan_server.py, used by the cut-level previews.
 static const std::string& localHost() {
   static const std::string host = [] {
-    const char* value = getenv("CCR_LAN");
-    if (!value || !*value) return std::string();
-    in_addr ip{};
-    if (InetPtonA(AF_INET, value, &ip) == 1) return std::string(value);
-    rt_log("CCR_LAN requires an IPv4 address, using loopback");
-    return std::string("127.0.0.1");
+    const char* value = getenv("CCR_LAN"); in_addr ip{}; if (value && InetPtonA(AF_INET, value, &ip) == 1) return std::string(value) + ":27890";
+    int port = mp_start(); return port ? "127.0.0.1:" + std::to_string(port) : std::string();
   }();
   return host;
 }
@@ -25,7 +22,7 @@ void net_local_metadata(char* data, size_t size) {
   size_t table = header[2], bytes = header[3], strings = header[4], length = header[5];
   if (table < 24 || table % 4 || bytes % 8 || table + bytes > strings || strings + length > size) return;
   constexpr std::string_view gate = "https://gatekeeper.hardlightgames.com";
-  std::string url = "http://" + localHost() + ":27890";
+  std::string url = "http://" + localHost();
   for (size_t pos = table; pos + 8 <= table + bytes; pos += 8) {
     auto* entry = (u32*)(data + pos);
     if (entry[0] != gate.size() || entry[1] + gate.size() > length) continue;

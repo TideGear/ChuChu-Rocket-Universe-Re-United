@@ -1,5 +1,5 @@
 {
   "title": "ChuChu Rocket! Universe Re-United",
-  "description": "Windows x64 port built locally from your own Mac copy. Play Story Mode, face CPU opponents or host a match on a trusted local network.",
-  "install_notes": "The Mac edition offers 271 cut-level bundles in CutLevels.cmd. Some levels may not load. Install Git for Windows, 7-Zip, Python 3.12 with the py launcher and Tk, and the x64 .NET 6 runtime. Extract the Windows ZIP into a writable folder. Place your Mac 1.2.1 DMG or .app beside ReUnited.exe, or select a DMG on first launch. Run ReUnited.exe and allow time for tool downloads and local compilation. For LAN play run Multiplayer.cmd after setup. Each PC needs its own installation. iOS copies can supply server rules only. No original game files are included."
+  "description": "Windows x64 port built locally from your own Mac copy. Play Story Mode, face CPU opponents, or play with friends on your network or online.",
+  "install_notes": "The Mac edition offers 271 cut-level bundles in CutLevels.cmd. Some levels may not load. Install Git for Windows, 7-Zip, Python 3.12 with the py launcher and Tk, and the x64 .NET 6 runtime. Extract the Windows ZIP into a writable folder. Place your Mac 1.2.1 DMG or .app beside ReUnited.exe, or select a DMG on first launch. Run ReUnited.exe and allow time for tool downloads and local compilation. Multiplayer is set up inside the game. Each PC needs its own installation. iOS copies can supply server rules only. No original game files are included."
 }

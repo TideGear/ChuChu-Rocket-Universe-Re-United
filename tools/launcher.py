@@ -1,17 +1,17 @@
 """Windows first-run setup and player entry point, also used by the launcher manifest."""
 import argparse
-import asyncio
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 
-from multiplayer import ROOT, host_game, launch, local_ip
+from lan_server import ROOT
 
 BUILD_FILES = [
     "setup.sh", "build.sh", "requirements.txt", "tools/mac_only.txt",
     *("src/" + name for name in (
+        "achievements.cpp", "achievements_ui.cpp", "achievements.h", "game_ui.h", "multiplayer.cpp", "multiplayer_ui.cpp", "multiplayer.h",
         "api.cpp", "cxx.cpp", "libc.cpp", "main.cpp", "net.cpp", "plugins.cpp",
         "testinput.cpp", "rt.h", "icall.h")),
     *("tools/" + name + ".py" for name in (
@@ -59,8 +59,6 @@ def pick_image():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prepare", type=Path, metavar="MAC_APP_OR_DMG")
-    parser.add_argument("--mode", choices=("solo", "host", "join"), default="solo")
-    parser.add_argument("--ip", help="Host IPv4 address on a trusted LAN")
     parser.add_argument("--windowed", action="store_true")
     parser.add_argument("--cut", action="store_true", help="Browse the separate Mac cut levels")
     args = parser.parse_args()
@@ -88,20 +86,8 @@ def main():
     if args.cut:
         return subprocess.call([root / "work/venv/Scripts/python.exe", root / "tools/cut_levels.py",
                                 *(["--windowed"] if args.windowed else [])], cwd=root)
-    ip = "127.0.0.1"
-    if args.mode != "solo":
-        address = args.ip
-        if not address:
-            from tkinter.simpledialog import askstring
-            address = askstring("Re-United | " + args.mode.title(),
-                                "Trusted networks only. Traffic is unencrypted.\n"
-                                "Enter the host PC's private IPv4 address.")
-            if not address:
-                return 0
-        ip = local_ip(address.strip())
-    if args.mode == "join":
-        return launch(ip, root, flags).wait()
-    return asyncio.run(host_game(ip, root, flags))
+    game = root / "work/game/ChuChu Rocket Universe.exe"
+    return subprocess.call([game, *flags], cwd=game.parent)
 
 
 if __name__ == "__main__":

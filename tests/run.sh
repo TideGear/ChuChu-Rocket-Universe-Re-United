@@ -12,7 +12,8 @@ wait; ($PY tests/check_layouts.py > $T/layouts.txt 2>&1 & $PY tests/compare_shad
 ck() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1 (see $T)"; bad=1; fi; }
 ck "runtime: exceptions, files, time zone, 8-thread garbage collection" "grep -q 'GC stress:.*corrupt=0' $T/host.txt && grep -q 'Int32.Parse threw System.FormatException' $T/host.txt"
 ck "sockets: connect, poll, options, wake-up pipe on the loopback address" "grep -q '^net ok' $T/net.txt"
-ck "multiplayer: sources, protocol, lobbies, arrows and results" "$PY tests/test_lan.py > $T/lan.txt 2>&1"
+ck "cut-level server: sources, protocol, lobbies, arrows and results" "$PY tests/test_lan.py > $T/lan.txt 2>&1"
+ck "in-game multiplayer: LAN and online lobbies, invites, router setup, hostile input" "$PY tests/test_multiplayer.py > $T/multiplayer.txt 2>&1"
 ck "shaders: all 2000 Metal programs compile for D3D11" "grep -q '^ok 2000 of 2000' $T/compile.txt"
 ck "shaders: constant buffer layouts equal the engine's tables" "grep -q 'param ok' $T/layouts.txt && ! grep -qE 'DIFF|not in source|'bad'|Traceback' $T/layouts.txt"
 ck "shaders: converted passes keep their programs and keywords" "grep -q \"'programs': 10480\" $T/compare.txt && ! grep -qE 'DIFFER|no vertex program|Traceback' $T/compare.txt"

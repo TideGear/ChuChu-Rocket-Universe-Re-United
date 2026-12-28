@@ -1,34 +1,54 @@
-# Local multiplayer
+# Multiplayer
 
-Run **Multiplayer.cmd** after setup on each Windows PC. A direct launch of the game executable still uses the original network configuration. The local server uses unencrypted HTTP and WebSockets on TCP 27890. Keep it on a trusted private network. Do not forward the port to the internet.
+Everything is set up inside the game. Start it normally and choose **Multiplayer**. Up to four people can play, each on their own PC with their own installation. CPU players can fill the empty seats. There is no split-screen mode.
 
-1. **Solo** starts a loopback server. Select Multiplayer, Create a Game, fill empty seats with CPUs and start.
-2. **Host** binds the server to the host PC's private IPv4 address. Choose the address of the adapter shared with your guests. Use Create a Game and share the four-letter lobby code and the host address. Keep the console and host game open.
-3. **Join** takes the host's private IPv4 address. In Multiplayer join the lobby with its code. Up to four seats are available, one game instance per human player. Quick Match can also match clients on this server.
+## On the same network
 
-If a guest cannot connect, check that everyone uses the same address and game build. Check whether the host firewall allows inbound TCP 27890 on the private network and whether Wi-Fi isolates devices. If the port is busy, close the previous host before starting another. The lobby code is for finding the room. Anyone who can reach the server can attempt to join.
+1. One player chooses **Create a Game** and leaves the switch on **LAN**.
+2. The others type the four letters and press **Join**. There is no address to enter.
 
-## Command line
+**Quick Match** joins another Quick Match game on your network, or starts one with CPU players. It does not look for strangers online.
 
-```bat
-Multiplayer.cmd solo
-Multiplayer.cmd host 192.168.1.20
-Multiplayer.cmd join 192.168.1.20
-```
+## Over the internet
 
-Replace the example address with the host's address. To run the server separately, use Python 3.12 and your own compatible game definitions.
+1. The host chooses **Create a Game** and sets the switch to **ONLINE**. The game asks the router to open a port.
+2. When it says "You are online", the host presses the **Share** button beside the code. This copies an invite. Send it in any chat.
+3. The others copy that message, choose **Multiplayer** and press **PASTE**.
 
-```bat
-py -3.12 tools/lan_server.py --bind 192.168.1.20 --source "D:\Games\My Copy.ipa"
-```
+The four letters alone are not enough online. The invite also holds the host's internet address and a random key, so send it only to people you want in the game. It stops working when the host switches back to LAN or everyone leaves the lobby.
 
-All players then use Join at launch. One creates the lobby in the game. The server also accepts a Mac DMG, either app directory, or the definitions file. With no arguments it uses the local Windows build on loopback. Use `--seconds 30` for a short development round.
+## If friends cannot join
 
-## Verified locally
+| Problem | What to do |
+|---|---|
+| Windows asks about network access the first time you host | Allow it. The host needs this, guests do not. |
+| "One more step" | The router does not open ports by itself (UPnP is off or missing). Forward TCP port 27891 to the host PC in the router's settings, then press Share. |
+| "Friends can't reach you" | The internet provider shares one address between several homes. Let another player host. |
+| "That game code was incorrect" on the same network | Check that both PCs are on the same network, that guest Wi-Fi is not separating them and that Windows treats the network as private. |
+| "Cannot join this game currently" | The match has already started, the host left, or the two game copies have different rules. |
 
-Two clients on one Windows PC used separate saves, exchanged arrow placements, ran matches with and without CPU players, switched maps, played teams and reached results. A full two-minute run included ten bonuses. Quick Match reached results too. Physical LAN latency, four human players, disconnect recovery and cross-platform clients remain untested. This is network play with separate clients. There is no split-screen mode.
+If the host quits the game, the lobby ends for everyone.
 
-The launcher sets `CCR_LAN` for its child. The runtime changes the gatekeeper URL in the in-memory metadata copy and directs regional probes to loopback. The server supplies local sessions and lobbies, combines commands into frame updates and schedules bonuses using the owner's rules. Clients run the simulation. The original TLS bridge and certificate checks remain available for normal launches. This feature does not guarantee that every unrelated service in the game stays offline.
+## Privacy and safety
+
+- No account and no central server. The host's PC runs the lobby.
+- Other players see "Guest 1", "Guest 2" and so on, never your Windows name.
+- Port 27890 is open only while you have a lobby and accepts only private network addresses. Port 27891 is open only while the switch is on ONLINE. The router entry is removed when you leave and expires by itself within an hour if the game stops unexpectedly, unless the router supports only permanent entries.
+- Online guests must prove they hold the key before the host reads anything else from them.
+- Game traffic is not encrypted. It contains arrows, scores and the names above.
+- If the router cannot report the internet address, the game asks a public address service (stun.cloudflare.com). This happens only after you choose ONLINE.
+
+## How it works
+
+`src/multiplayer.cpp` is the lobby server and runs on one thread inside the game. The game's own network code talks to it on a loopback port. Joining a friend's lobby connects your copy to theirs and passes the traffic through. `src/multiplayer_ui.cpp` adds the switch, Share and Paste from copies of the game's own buttons. The host's copy combines everyone's commands into frame updates and schedules bonuses with the owner's rules. Each copy runs the simulation.
+
+`tests/test_multiplayer.py` runs this network layer without the game, on loopback, against a simulated router. The Python server (`tools/lan_server.py`) remains for the cut-level previews. Setting `CCR_LAN` to an address makes the game use such a server and hides the additions.
+
+## Verified
+
+On one PC with two copies of the game: LAN join by a typed code, an online invite through the simulated router, a wrong code, matches with CPU players to the final results, return to the lobby, leaving and creating again, and the host quitting. The new buttons work with mouse, keyboard and a simulated controller stick (the D-pad did not move the selection on this page). The screens were checked in English, Japanese and Russian.
+
+**Not tested:** two physical PCs, a real router, the real internet, four human players.
 
 ## Original service investigation
 

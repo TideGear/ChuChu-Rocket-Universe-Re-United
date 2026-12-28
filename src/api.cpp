@@ -9,7 +9,9 @@ typedef SV u64 (*F6)(u64, u64, u64, u64, u64, u64);
 #define API(n) X u64 n(u64 a, u64 b, u64 c, u64 d, u64 e, u64 g) { REAL(n); return f(a, b, c, d, e, g); }
 #include "../gen/api.inc"
 void* rt_override_icall(std::string_view name, void* thunk); void rt_extra_icalls(void (*add)(const char*, void*));  // game-specific replacements (plugins.cpp)
+void* g_canvas_set_mode;                                      // engine function whose managed wrapper was stripped from the game (achievements_ui.cpp)
 X void il2cpp_add_internal_call(const char* name, void* fn) {
+  if (!strcmp(name, "UnityEngine.Canvas::set_renderMode")) g_canvas_set_mode = fn;
   REAL(il2cpp_add_internal_call); static bool once = (rt_extra_icalls([](const char* n, void* p) { f((u64)n, (u64)p, 0, 0, 0, 0); }), true); (void)once; static std::unordered_multimap<std::string_view, const ICall*> m;
   if (m.empty()) for (const ICall* i = g_icalls; i->name; i++) { std::string_view s = i->name; m.emplace(s, i); size_t p = s.find('('); if (p != s.npos) m.emplace(s.substr(0, p), i); }
   auto r = m.equal_range(name); if (r.first == r.second) return;   // never referenced by the game

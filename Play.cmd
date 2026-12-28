@@ -1,0 +1,14 @@
+@echo off
+setlocal
+cd /d "%~dp0"
+if not exist "work\game\ChuChu Rocket Universe.exe" if exist "recompdata\port\work\game\ChuChu Rocket Universe.exe" (
+  set "CCR_SAVE_DIR=%~dp0recompdata\saves"
+  cd /d "%~dp0recompdata\port"
+)
+if not exist "work\game\ChuChu Rocket Universe.exe" (
+  echo The game has not been built yet. Run ReUnited.exe, or follow README.md.
+  pause
+  exit /b 1
+)
+cd work\game
+start "" "%CD%\ChuChu Rocket Universe.exe" %*

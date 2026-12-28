@@ -1,4 +1,4 @@
-"""Prepare an experimental native tile reader and local board data, without an APK or device access."""
+"""Prepare an experimental native board reader/renderer/simulator and local board data, without an APK or device access."""
 import os
 from pathlib import Path
 import re
@@ -10,8 +10,44 @@ import zipfile
 from source import bundle
 
 ROOT = Path(__file__).resolve().parents[1]
+HEADER = struct.Struct("<4s9I10i3f")
 TILE = struct.Struct("<9f8i")
+FENCE = struct.Struct("<3i")
+BRIDGE = struct.Struct("<3i")
+ENTITY = struct.Struct("<2H7if")
+SPAWN = struct.Struct("<3if")
+CONDITION = struct.Struct("<6BH5i")
 IOS_CODE = "Frameworks/UnityFramework.framework/UnityFramework"
+
+ENTITY_KINDS = {
+    "EntityChuChuDef": 1,
+    "EntityGoldenChuChuDef": 2,
+    "EntityPinkChuChuDef": 3,
+    "EntityKapuKapuDef": 4,
+    "EntityDestinationRocketDef": 5,
+    "EntityArrowDef": 6,
+    "EntitySpawnerDef": 7,
+    "EntityBattleSpawnerDef": 8,
+    "EntityTeleportDef": 9,
+    "EntityMouseHoleDef": 10,
+    "EntitySpringboardDef": 11,
+    "EntityTrampolineDef": 12,
+    "EntityHazardVoidDef": 13,
+    "EntityHazardSpikesDef": 14,
+    "EntityBarrierDef": 15,
+    "EntityObstructionDef": 16,
+    "EntityTileGateDef": 17,
+    "EntityPermanentSwitchDef": 18,
+    "EntitySprungSwitchDef": 19,
+    "EntityToggleSwitchDef": 20,
+    "EntitySharedParameterSwitchDef": 21,
+    "EntityLockSwitchDef": 22,
+    "EntityBarrierLockSwitchDef": 23,
+    "EntityItemKeyDef": 24,
+    "EntityItemBonusDef": 25,
+    "EntityItemInstantBonusDef": 26,
+    "EntityItemInstantCreditDef": 27,
+}
 
 
 def ndk_compiler():
@@ -53,32 +89,333 @@ def check(app):
                     apk=False)
 
 
-def levels(app):
+def bundle_files(app, subdir):
     if app.is_dir():
         base = ("Contents/Resources/Data/StreamingAssets/AssetBundles/osx" if (app / "Contents").is_dir()
                 else "Data/Raw/AssetBundles/ios")
-        for path in sorted((app / base / "level_definitions").iterdir()):
-            if path.is_file() and path.stat().st_size <= 16 << 20:
-                yield path.name, path.read_bytes()
+        folder = app / base / subdir
+        if folder.is_dir():
+            for path in sorted(folder.iterdir()):
+                if path.is_file() and path.stat().st_size <= 32 << 20:
+                    yield path.name, path.read_bytes()
     else:
+        pattern = re.compile(r"Payload/[^/]+\.app/Data/Raw/AssetBundles/ios/" + re.escape(subdir) + r"/([^/]+)$")
         with zipfile.ZipFile(app) as ipa:
-            for entry in ipa.infolist():
-                if re.fullmatch(r"Payload/[^/]+\.app/Data/Raw/AssetBundles/ios/level_definitions/[^/]+",
-                                entry.filename) and entry.file_size <= 16 << 20:
-                    yield entry.filename.rsplit("/", 1)[1], ipa.read(entry)
+            for entry in sorted(ipa.infolist(), key=lambda e: e.filename):
+                match = pattern.fullmatch(entry.filename)
+                if match and entry.file_size <= 32 << 20:
+                    yield match.group(1), ipa.read(entry)
 
 
-def encode(nodes):
+def levels(app):
+    yield from bundle_files(app, "level_definitions")
+
+
+class OdinReader:
+    """Minimal Sirenix Odin binary reader (BinaryEntryType 1..51) for GameEntities."""
+
+    NAMED = frozenset((1, 3, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31, 33, 35, 37, 39, 41, 43, 45, 50))
+
+    def __init__(self, data: bytes):
+        self.d = data
+        self.p = 0
+        self.types = {}
+
+    def _u8(self):
+        v = self.d[self.p]
+        self.p += 1
+        return v
+
+    def _i32(self):
+        v, = struct.unpack_from("<i", self.d, self.p)
+        self.p += 4
+        return v
+
+    def _i64(self):
+        v, = struct.unpack_from("<q", self.d, self.p)
+        self.p += 8
+        return v
+
+    def _str(self):
+        flag = self._u8()
+        n = self._i32()
+        if flag == 0:
+            raw = self.d[self.p:self.p + n]
+            self.p += n
+            return raw.decode("utf-8", "replace")
+        if flag == 1:
+            raw = self.d[self.p:self.p + n * 2]
+            self.p += n * 2
+            return raw.decode("utf-16le", "replace")
+        raise ValueError(f"Unsupported Odin string flag {flag}")
+
+    def _type(self):
+        op = self._u8()
+        if op == 47:
+            tid = self._i32()
+            name = self._str()
+            self.types[tid] = name
+            return name
+        if op == 48:
+            return self.types.get(self._i32())
+        if op == 46:
+            return None
+        raise ValueError(f"Unexpected Odin type opcode {op}")
+
+    def read_body(self):
+        obj = {}
+        items = []
+        while self.p < len(self.d):
+            op = self._u8()
+            if op == 5:
+                return items if (items and not obj) else (dict(obj, _items=items) if items else obj)
+            if op == 7:
+                continue
+            if op == 49:
+                return obj
+            name = self._str() if op in self.NAMED else None
+            if op in (1, 2):
+                tn = self._type()
+                self._i32()
+                val = self.read_body()
+                if isinstance(val, dict):
+                    val["_type"] = tn
+            elif op in (3, 4):
+                tn = self._type()
+                val = self.read_body()
+                if isinstance(val, dict):
+                    val["_type"] = tn
+            elif op == 6:
+                self._i64()
+                continue
+            elif op == 8:
+                cnt, esz = self._i32(), self._i32()
+                raw = self.d[self.p:self.p + cnt * esz]
+                self.p += cnt * esz
+                items.append(list(struct.unpack(f"<{cnt}i", raw)) if esz == 4 else raw)
+                continue
+            elif op in (9, 10, 11, 12, 23, 24):
+                val = self._i32()
+            elif op in (13, 14, 35, 36, 41, 42):
+                val = self.d[self.p:self.p + 16]
+                self.p += 16
+            elif op in (15, 16):
+                val, = struct.unpack_from("<b", self.d, self.p)
+                self.p += 1
+            elif op in (17, 18):
+                val = self._u8()
+            elif op in (19, 20):
+                val, = struct.unpack_from("<h", self.d, self.p)
+                self.p += 2
+            elif op in (21, 22, 37, 38):
+                val, = struct.unpack_from("<H", self.d, self.p)
+                self.p += 2
+            elif op in (25, 26):
+                val, = struct.unpack_from("<I", self.d, self.p)
+                self.p += 4
+            elif op in (27, 28):
+                val = self._i64()
+            elif op in (29, 30):
+                val, = struct.unpack_from("<Q", self.d, self.p)
+                self.p += 8
+            elif op in (31, 32):
+                val, = struct.unpack_from("<f", self.d, self.p)
+                self.p += 4
+            elif op in (33, 34):
+                val, = struct.unpack_from("<d", self.d, self.p)
+                self.p += 8
+            elif op in (39, 40, 50, 51):
+                val = self._str()
+            elif op in (43, 44):
+                val = bool(self._u8())
+            elif op in (45, 46):
+                val = None
+            else:
+                raise ValueError(f"Unsupported Odin opcode {op}")
+            if name is not None:
+                obj[name] = val
+            else:
+                items.append(val)
+        return items if (items and not obj) else obj
+
+
+def _flat_ints(val):
+    if not val:
+        return []
+    if isinstance(val, list) and val and isinstance(val[0], list):
+        return [int(x) for x in val[0]]
+    return [int(x) for x in val] if isinstance(val, list) else []
+
+
+def encode_board(field, level_def, ent_mb, mode, cond_def):
+    nodes = field["GameFieldNodes"]
     if not 0 < len(nodes) <= 65536:
         raise ValueError("Invalid board size")
-    out = bytearray(struct.pack("<4sI", b"CCR1", len(nodes)))
+    ncount = len(nodes)
+    fences = []
+    for f in field.get("GameFieldFences", ()):
+        a, b, t = int(f["NodeId"]), int(f["NeighbourNodeId"]), int(f["Type"])
+        if 0 <= a < ncount and 0 <= b < ncount:
+            fences.append((a, b, t))
+    bridges = []
+    bridge_nodes = []
+    for br in field.get("GameFieldBridges", ()):
+        ids = [int(x) for x in br.get("NodeIds", ()) if 0 <= int(x) < ncount]
+        if ids:
+            bridges.append((len(bridge_nodes), len(ids), int(br["Type"])))
+            bridge_nodes.extend(ids)
+
+    entities = []
+    spawns = []
+    path_nodes = []
+    if ent_mb:
+        sd = ent_mb.get("serializationData", {})
+        if sd.get("SerializedFormat", 0) != 0:
+            raise ValueError("Unsupported GameEntities serialization format")
+        raw_bytes = bytes(sd.get("SerializedBytes", ()))
+        parsed = OdinReader(raw_bytes).read_body() if raw_bytes else {}
+        defs = parsed.get("m_entityDefinitions", [])
+        if isinstance(defs, dict):
+            defs = defs.get("_items", [])
+        for ed in defs or ():
+            if not isinstance(ed, dict):
+                continue
+            cls = (ed.get("_type") or "").split(",")[0].rsplit(".", 1)[-1]
+            kind = ENTITY_KINDS.get(cls, 0)
+            flags = 0
+            if ed.get("ActiveInGame"): flags |= 1 << 0
+            if ed.get("OneStarSolution"): flags |= 1 << 1
+            if ed.get("TwoStarSolution"): flags |= 1 << 2
+            if ed.get("ThreeStarSolution"): flags |= 1 << 3
+            if ed.get("m_initialStateOn") or ed.get("m_initalStateOn"): flags |= 1 << 4
+            if ed.get("m_onlyIfFacing"): flags |= 1 << 5
+            if ed.get("m_removeItem"): flags |= 1 << 6
+            if ed.get("m_invertLogic"): flags |= 1 << 7
+            if ed.get("m_destructible"): flags |= 1 << 8
+            if ed.get("staticHazard"): flags |= 1 << 9
+            node_id = int(ed.get("NodeId", -1))
+            if not (-1 <= node_id < ncount):
+                node_id = -1
+            direction = int(ed.get("Direction", 0))
+            target_node = -1
+            param0 = 0
+            param1 = 0
+            extra_start = 0
+            extra_count = 0
+            radius = float(ed.get("m_collisionRadius", 0.0) or 0.0)
+            if kind == 5:  # DestinationRocket
+                param0 = int(ed.get("Capacity", 0))
+                param1 = int(ed.get("TeamId", 0))
+            elif kind == 6:  # Arrow
+                param0 = int(ed.get("PlayerColourId", 0))
+                param1 = int(ed.get("InventoryType", 0))
+            elif kind == 7:  # Spawner
+                param0 = int(ed.get("RandomSeed", 0))
+                insts = ed.get("Instructions") or []
+                if isinstance(insts, dict):
+                    insts = insts.get("_items", [])
+                extra_start = len(spawns)
+                for ins in insts:
+                    if isinstance(ins, dict):
+                        spawns.append((int(ins.get("UnitType", 0)), int(ins.get("Count", 0)),
+                                       1 if ins.get("Repeat") else 0, float(ins.get("StartTime", 0.0) or 0.0)))
+                extra_count = len(spawns) - extra_start
+            elif kind == 9:  # Teleport
+                td = ed.get("m_teleportDef") or {}
+                tn = int(td.get("m_targetNodeId", -1))
+                target_node = tn if -1 <= tn < ncount else -1
+                param0 = int(td.get("m_turns", 0))
+                param1 = int(ed.get("m_exitDirection", 0))
+            elif kind == 10:  # MouseHole
+                md = ed.get("m_mouseHoleDef") or {}
+                tn = int(md.get("m_targetNodeId", -1))
+                target_node = tn if -1 <= tn < ncount else -1
+                param0 = int(md.get("m_targetEnterDirection", 0))
+                param1 = int(ed.get("m_exitDirection", 0))
+            elif kind == 11:  # Springboard
+                tr = ed.get("m_trajectory") or {}
+                pts = [x for x in _flat_ints(tr.get("m_path")) if 0 <= x < ncount]
+                extra_start = len(path_nodes)
+                path_nodes.extend(pts)
+                extra_count = len(pts)
+                param0 = int(tr.get("m_turns", 0))
+            elif kind == 12:  # Trampoline
+                extra_start = len(path_nodes)
+                for key_tr in ("m_trajectoryForward", "m_trajectoryRight", "m_trajectoryBack", "m_trajectoryLeft"):
+                    tr = ed.get(key_tr) or {}
+                    pts = [x for x in _flat_ints(tr.get("m_path")) if 0 <= x < ncount]
+                    if pts:
+                        path_nodes.extend(pts)
+                        param0 = int(tr.get("m_turns", 0))
+                extra_count = len(path_nodes) - extra_start
+            elif kind == 16:  # Obstruction
+                param0 = int(ed.get("m_unitType", 0))
+            elif kind == 17:  # TileGate
+                param0 = int(ed.get("m_targetHeight", 0))
+            elif kind in (26, 27):  # Instant items
+                param0 = int(ed.get("m_collectUnit", 0))
+            entities.append((kind, flags, node_id, direction, target_node, param0, param1,
+                             extra_start, extra_count, radius))
+
+    conditions = []
+    if cond_def:
+        for tier, key_c in ((1, "m_ConditionsSuccess1Star"), (2, "m_ConditionsSuccess2Star"),
+                            (3, "m_ConditionsSuccess3Star"), (0, "m_ConditionsFail")):
+            for c in cond_def.get(key_c, ()) or ():
+                conditions.append((
+                    tier, int(c.get("ConditionType", 0)) & 0xff, int(c.get("UnitType", 0)) & 0xff,
+                    int(c.get("ItemType", 0)) & 0xff, int(c.get("NegativeUnitType", 0)) & 0xff,
+                    1 if c.get("InvertCondition") else 0, 0,
+                    int(c.get("Count", 0)), int(c.get("PercentageLoss", 0)),
+                    int(c.get("MessageTypeCompare1", 0)), int(c.get("MessageTypeCompare2", 0)),
+                    int(c.get("MessageTypeEvaluate", 0)),
+                ))
+
+    setup = level_def.get("Setup", {}) if level_def else {}
+    boss = level_def.get("BattleBossSetup", {}) if level_def else {}
+    arrows = [int(setup.get(k, 0)) for k in (
+        "m_forwardArrowCount", "m_backwardArrowCount", "m_leftArrowCount",
+        "m_rightArrowCount", "m_anyDirectionArrowCount")]
+    cam_flags = 0
+    cam_pos = (0.0, 0.0, 0.0)
+    if setup.get("m_cameraSnapshotIsSet"):
+        cam_flags |= 1
+        v = setup["m_cameraSnapshotPosition"]
+        cam_pos = (float(v["x"]), float(v["y"]), float(v["z"]))
+    elif setup.get("m_cameraPositionIsOverriden"):
+        cam_flags |= 2
+        v = setup["m_cameraPosition"]
+        cam_pos = (float(v["x"]), float(v["y"]), float(v["z"]))
+
+    out = bytearray(HEADER.pack(
+        b"CCR2", ncount, len(fences), len(bridges), len(bridge_nodes),
+        len(entities), len(spawns), len(path_nodes), len(conditions),
+        int(mode) if mode in range(4) else 255,
+        *arrows, int(boss.get("LevelTimeSec", 0)),
+        int(boss.get("ScoreDifference2Stars", 0)), int(boss.get("ScoreDifference3Stars", 0)),
+        int(field.get("Seed", 0)), cam_flags, *cam_pos,
+    ))
     for i, node in enumerate(nodes):
         exits = node["Exits"]
-        if (node["Id"] != i or len(exits) != 4 or any(e < -1 or e >= len(nodes) for e in exits)):
+        if node["Id"] != i or len(exits) != 4 or any(e < -1 or e >= ncount for e in exits):
             raise ValueError("Unsupported tile links")
         vectors = [node[k][axis] for k in ("Pos", "Normal", "Direction") for axis in "xyz"]
         out.extend(TILE.pack(*vectors, *exits, node["Height"], node["RampExit"],
                              node["NodeType"], node["VisualVariant"]))
+    for f in fences:
+        out.extend(FENCE.pack(*f))
+    for b in bridges:
+        out.extend(BRIDGE.pack(*b))
+    if bridge_nodes:
+        out.extend(struct.pack(f"<{len(bridge_nodes)}i", *bridge_nodes))
+    for e in entities:
+        out.extend(ENTITY.pack(*e))
+    for s in spawns:
+        out.extend(SPAWN.pack(*s))
+    if path_nodes:
+        out.extend(struct.pack(f"<{len(path_nodes)}i", *path_nodes))
+    for c in conditions:
+        out.extend(CONDITION.pack(*c))
     return out
 
 
@@ -93,15 +430,37 @@ def prepare(app, platform):
     out = ROOT / "work/android" / platform
     out.mkdir(parents=True, exist_ok=True)
     lib = out / "libccrboard.so"
-    subprocess.run([compiler, "--target=aarch64-linux-android26", "-O2", "-shared", "-fPIC",
+    subprocess.run([compiler, "--target=aarch64-linux-android26", "-std=c++20", "-O2", "-shared", "-fPIC",
                     "-fvisibility=hidden", "-static-libstdc++", "-Wl,-z,max-page-size=16384",
                     ROOT / "src/board.cpp", "-o", lib], check=True)
     with lib.open("rb") as stream:
         header = stream.read(20)
         if header[:6] != b"\x7fELF\x02\x01" or header[16:20] != b"\x03\0\xb7\0":
             raise ValueError("Unexpected Android native library format.")
+
+    # Load single-edition metadata and level conditions strictly from `app` alone.
+    modes = {}
+    for name, raw in bundle_files(app, "metagame"):
+        if name.lower().startswith("metagamedata-"):
+            env = UnityPy.load(raw)
+            for o in env.objects:
+                if o.type.name == "MonoBehaviour":
+                    d = o.read_typetree()
+                    if "m_gameModeType" in d:
+                        modes[o.path_id] = d["m_gameModeType"]
+    conds = {}
+    for name, raw in bundle_files(app, "game"):
+        if name.lower().startswith("definition_assets-"):
+            env = UnityPy.load(raw)
+            for o in env.objects:
+                if o.type.name == "MonoBehaviour":
+                    d = o.read_typetree()
+                    if "m_levelConditionsDefinition" in d:
+                        conds[o.path_id] = d["m_levelConditionsDefinition"]
+
     seen = set()
-    count = 0
+    totals = [0, 0, 0, 0, 0]  # tiles, fences, bridges, entities, conditions
+    board_count = 0
     temp = out / "boards.tmp"
     with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, raw in levels(app):
@@ -110,17 +469,29 @@ def prepare(app, platform):
                 raise ValueError("Unsupported or duplicate level identifier " + key)
             env = UnityPy.load(raw)
             fields = {o.path_id: o.read_typetree() for o in env.objects if o.type.name == "MonoBehaviour"}
-            graphs = list(dict.fromkeys(f["GameField"]["m_PathID"] for f in fields.values() if "GameField" in f))
-            if not graphs:
+            lvs = [(pid, d) for pid, d in sorted(fields.items()) if "GameField" in d]
+            if not lvs:
                 raise ValueError("No tile graph in " + name)
-            for i, graph in enumerate(graphs):
-                nodes = fields[graph]["GameFieldNodes"]
-                archive.writestr(key + (f".{i+1}" if i else "") + ".board", encode(nodes))
-                count += len(nodes)
+            for i, (_, lv) in enumerate(lvs):
+                field = fields[lv["GameField"]["m_PathID"]]
+                ent_pid = lv.get("GameEntities", {}).get("m_PathID", 0)
+                ent_mb = fields.get(ent_pid)
+                info_pid = lv.get("Information", {}).get("m_PathID", 0)
+                cond_pid = lv.get("LevelConditions", {}).get("m_PathID", 0)
+                blob = encode_board(field, lv, ent_mb, modes.get(info_pid, 255), conds.get(cond_pid))
+                archive.writestr(key + (f".{i+1}" if i else "") + ".board", blob)
+                hdr = HEADER.unpack_from(blob, 0)
+                totals[0] += hdr[1]
+                totals[1] += hdr[2]
+                totals[2] += hdr[3]
+                totals[3] += hdr[5]
+                totals[4] += hdr[8]
+                board_count += 1
             seen.add(key)
         if not seen:
             raise ValueError("No level definitions found")
     temp.replace(out / "boards.zip")
-    print(len(seen), "bundles,", count, "tiles in", out)
+    print(f"{len(seen)} bundles, {board_count} boards, {totals[0]} tiles, {totals[1]} fences, "
+          f"{totals[2]} bridges, {totals[3]} entities, {totals[4]} conditions in {out}")
     print("Local development files only. No APK. Do not distribute the extracted data.")
     return 0

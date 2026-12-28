@@ -224,8 +224,6 @@ def variants(rows):
         if name == ALT:
             title += " WIP"
         notes = []
-        if name == DROP:
-            notes.append("Known crash")
         if row["missing"]:
             notes.append("Missing scenery")
         if incorrect:
@@ -302,8 +300,6 @@ def choose(rows, args):
         if button.instate(["disabled"]) or not tree.selection():
             return
         name, repaired, fields = entries[int(tree.selection()[0])]
-        if name == DROP and not messagebox.askokcancel("Known crash", "This level crashed in testing. Try it anyway?"):
-            return
         cmd = [sys.executable, __file__, "--level", name]
         if repaired:
             cmd.append("--repaired")

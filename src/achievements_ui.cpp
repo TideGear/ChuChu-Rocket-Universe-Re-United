@@ -1,0 +1,162 @@
+// The Achievements page and the unlock banner, built inside the game's own Unity UI from its own sprites, fonts and
+// text styles. Nothing is drawn by Windows, and no game asset is copied: everything is looked up in the running game.
+//
+// The page uses the Settings dialog's "Support tvOS" screen, which the Mac and Windows versions never show. The dialog
+// therefore supplies the panel, the title bar, the transition and the Back button.
+#include "game_ui.h"
+#include <math.h>
+#include <time.h>
+#include <algorithm>
+#include <deque>
+#include <initializer_list>
+#include <map>
+#include <mutex>
+#include <string>
+void mp_ui_tick();                                            // multiplayer_ui.cpp
+extern void* g_canvas_set_mode;                               // api.cpp
+
+namespace {
+constexpr int kSupport = 9;                                   // SettingsPage.State.Support
+constexpr int32_t kAchievements = -413680688;                 // Strings.BUTTONS_SETTINGS_ACHIEVEMENTS
+// ---------------------------------------------------------------- the page
+struct Page { Held screen, root, content, thumb; float scroll = 0, target = 0, max = 0, view = 1, drag = 0; bool dragging = false; } g_page;
+const char* const kButtons = "[Container] Settings/[Container] [AB] Main Buttons/";
+
+std::string date(int64_t at) { time_t t = (time_t)at; struct tm lt{}; char b[32] = ""; if (at > 0 && !localtime_s(&lt, &t)) strftime(b, sizeof b, "%Y-%m-%d", &lt); return b; }
+
+void build(Obj screen, Obj content_root) {
+  if (Obj old = g_page.root.get()) destroy(go_of(old));
+  auto button = [&](const char* rest) { return find(content_root, (std::string(kButtons) + rest).c_str()); };
+  Obj card_base = button("[Container] Settings Toggles/[Container] [scriptAnim 0.20] Music Toggle/[Image] Base");
+  Obj card_text = button("[Container] Settings Toggles/[Container] [scriptAnim 0.20] Music Toggle/[Text - RTLTMP] Music");
+  Obj body_text = find(screen, "[Text - RTLTMP] [scriptAnim 0.2] Support Text"), link = find(screen, "[Text - RTLTMP] [scriptAnim 0.23] Support Link");
+  Obj title = find(screen, "[Container] [scriptAnim 0.15] Title");
+  if (!card_base || !card_text || !body_text || !title) return;
+  show(go_of(body_text), false); if (link) show(go_of(link), false);
+  for (int i = 0, n = unbox<int>(call(title, "get_childCount")); i < n; i++) {
+    Obj c = call(title, "GetChild", {&i}); if (!name_of(c).starts_with("[Text")) continue;
+    Obj l = component(go_of(c), "Hardlight.Localisation", "LocalisedUIString"); if (l) { call(l, "set_Identifier", {&kAchievements}); call(l, "MakeDirty"); }
+  }
+  Style head = style_of(component(go_of(card_text), "RTLTMPro", "RTLTextMeshPro")), body = style_of(component(go_of(body_text), "RTLTMPro", "RTLTextMeshPro"));
+
+  auto rows = ach_rows(); int total = (int)rows.size(), got = 0; for (auto& r : rows) got += r.unlocked;
+  Obj root = node(screen, "Achievements", {{0, 0}, {1, 1}, {0, 0}, {0, 0}, kMid});
+
+  // How many are done: a star, the count and a bar made from the game's rounded panel.
+  image(root, "icon_award_star", {{0, 1}, {0, 1}, {150, -128}, {140, 140}, kMid});
+  text(root, {{0, 1}, {0, 1}, {222, -130}, {250, 90}, {0, .5f}}, body, 60, 30, Left, false, 0, std::to_string(got) + " / " + std::to_string(total));
+  Obj bar = image(root, "panel_round_20px", {{0, 1}, {1, 1}, {182, -130}, {-600, 40}, kMid}, {.80f, .52f, .30f, .55f}, true);
+  if (got) image(bar, "panel_round_20px", {{0, 0}, {std::max(.022f, (float)got / total), 1}, {0, 0}, {-12, -12}, kMid}, {1, .80f, .16f, 1}, true);
+
+  constexpr float top = 196, bottom = 44, side = 92, bar_w = 22, gap = 22, card_h = 178, height = 1187;
+  Obj view = node(root, "View", {{0, 0}, {1, 1}, {0, (bottom - top) / 2}, {-2 * side, -(top + bottom)}, kMid}); add(go_of(view), "UnityEngine.UI", "Image");
+  u8 hidden = 0; call(add(go_of(view), "UnityEngine.UI", "Mask"), "set_showMaskGraphic", {&hidden});                            // a stencil: RectMask2D cannot follow the panel's tilt
+  int lines = (total + 1) / 2; float full = lines * (card_h + gap) + gap;
+  Obj content = node(view, "Content", {{0, 1}, {1, 1}, {-(bar_w + gap) / 2, 0}, {-(bar_w + gap), full}, {.5f, 1}});
+  for (int i = 0; i < total; i++) {
+    const AchRow& r = rows[i]; float x = (float)(i % 2) / 2, y = -(gap + (i / 2) * (card_h + gap));
+    Obj card = node(content, "Card", {{x, 1}, {x + .5f, 1}, {0, y}, {-gap, card_h}, {.5f, 1}});
+    Obj back = node(card, "Back", {{0, 0}, {1, 1}, {0, 0}, {0, 0}, kMid});
+    if (!r.unlocked) { Obj g = add(go_of(back), "UnityEngine", "CanvasGroup"); float a = .5f; call(g, "set_alpha", {&a}); }
+    clone(go_of(card_base), back);
+    image(back, r.unlocked ? "icon_award_star" : "icon_award_star_empty", {{0, .5f}, {0, .5f}, {96, 2}, {178, 178}, kMid});
+    std::string when = r.unlocked ? date(r.unlocked_at) : "";
+    text(card, {{0, 1}, {1, 1}, {92, -20}, {-226, 74}, {.5f, 1}}, r.unlocked ? head : body, 52, 26, Left, false, r.title);
+    text(card, {{0, 0}, {1, 0}, {when.empty() ? 92.f : -12.f, 20}, {when.empty() ? -226.f : -434.f, 62}, {.5f, 0}}, body, 38, 22, Left, false, r.desc);
+    if (!when.empty()) text(card, {{1, 0}, {1, 0}, {-28, 20}, {190, 62}, {1, 0}}, body, 34, 20, Right, false, 0, when);
+  }
+  Obj track = image(view, "panel_round_8px", {{1, 0}, {1, 1}, {0, 0}, {bar_w, -2 * gap}, {1, .5f}}, {.80f, .52f, .30f, .45f}, true);
+  Obj thumb = image(track, "panel_round_8px", {{0, 0}, {1, 1}, {0, 0}, {0, 0}, kMid}, {1, .55f, .10f, 1}, true);
+  g_page.view = height - top - bottom; g_page.max = std::max(0.f, full - g_page.view); g_page.scroll = g_page.target = 0; g_page.dragging = false;
+  g_page.root.set(root); g_page.content.set(content); g_page.thumb.set(thumb);
+}
+bool page_visible() { Obj r = g_page.root.get(); return r && unbox<u8>(call(go_of(r), "get_activeInHierarchy")); }
+
+void page_tick(unsigned pad, float pad_y, float dt) {
+  if (!page_visible()) return;
+  auto key = [](int k) { return unbox<u8>(scall("UnityEngine", "Input", "GetKey(UnityEngine.KeyCode)", {&k})) != 0; };
+  float v = pad_y; if (key(273) || key(119) || pad & 1) v += 1; if (key(274) || key(115) || pad & 2) v -= 1;                    // up, W, D-pad up; down, S, D-pad down
+  if (key(280)) v += 2.5f; if (key(281)) v -= 2.5f; g_page.target -= std::clamp(v, -2.5f, 2.5f) * 1300 * dt;                     // Page Up, Page Down
+  if (key(278)) g_page.target = 0; if (key(279)) g_page.target = g_page.max;
+  g_page.target -= unbox<V2>(scall("UnityEngine", "Input", "get_mouseScrollDelta")).y * 120;
+  int left = 0; bool down = unbox<u8>(scall("UnityEngine", "Input", "GetMouseButton", {&left})); float y = unbox<V3>(scall("UnityEngine", "Input", "get_mousePosition")).y;
+  if (down && g_page.dragging) g_page.target += (y - g_page.drag) * 2436.f / std::max(1, unbox<int>(scall("UnityEngine", "Screen", "get_width"), 1280));
+  g_page.dragging = down; g_page.drag = y;
+  g_page.target = std::clamp(g_page.target, 0.f, g_page.max); g_page.scroll += (g_page.target - g_page.scroll) * std::min(1.f, dt * 18);
+  float all = g_page.view + g_page.max; V2 pos{-22, g_page.scroll}, lo{0, 1 - (g_page.scroll + g_page.view) / all}, hi{1, 1 - g_page.scroll / all};
+  if (Obj c = g_page.content.get()) call(c, "set_anchoredPosition", {&pos}); if (Obj t = g_page.thumb.get()) { call(t, "set_anchorMin", {&lo}); call(t, "set_anchorMax", {&hi}); }
+}
+
+// ---------------------------------------------------------------- the banner
+struct Banner { UiText heading; std::string corner; UiText title, body; std::string icon; bool unlock; }; std::mutex g_mu; std::deque<Banner> g_queue;
+Held g_banner, g_panel; float g_time;
+
+bool banner_build(const Banner& b) {
+  Style s{loaded("TMPro", "TMP_FontAsset", "TT Supermolot Black SDF"), loaded("UnityEngine", "Material", "TT Supermolot Black SDF Title (Outline, Shadow)"), {1, 1, 1, 1}};
+  if (!s.font) return false;                                  // still loading: try again on a later frame
+  Obj root = node(nullptr, "Banner", {{0, 0}, {0, 0}, {0, 0}, {0, 0}, kMid}), go = go_of(root);
+  scall("UnityEngine", "Object", "DontDestroyOnLoad", {go});
+  Obj canvas = add(go, "UnityEngine", "Canvas"); int order = 30000; call(canvas, "set_sortingOrder", {&order});
+  int channels = 25; call(canvas, "set_additionalShaderChannels", {&channels});                                                  // TexCoord1, Normal and Tangent, which TextMesh Pro's shader reads
+  if (g_canvas_set_mode) reinterpret_cast<void (*)(Obj, int)>(g_canvas_set_mode)(canvas, 0);                                   // ScreenSpaceOverlay; a new canvas is in world space
+  int mode = unbox<int>(call(canvas, "get_renderMode"), -1); if (mode) rt_log("banner canvas has render mode %d", mode);
+  Obj scaler = add(go, "UnityEngine.UI", "CanvasScaler"); int with_screen = 1; V2 ref{2436, 1370}; float half = .5f;
+  call(scaler, "set_uiScaleMode", {&with_screen}); call(scaler, "set_referenceResolution", {&ref}); call(scaler, "set_matchWidthOrHeight", {&half});
+  Obj panel = node(root, "Panel", {{1, 1}, {1, 1}, {24, 300}, {900, 214}, {1, 1}});                             // runs off the right edge, like the game's own headers
+  image(panel, "panel_header_highlight", {{0, 0}, {1, 1}, {-8, 2}, {48, 60}, kMid}, {1, 1, 1, 1}, true);
+  image(panel, "panel_header_base", {{0, 0}, {1, 1}, {0, 0}, {0, 0}, kMid}, {1, 1, 1, 1}, true);
+  image(panel, b.icon.c_str(), {{0, .5f}, {0, .5f}, {112, 4}, {b.unlock ? 250.f : 150.f, b.unlock ? 250.f : 150.f}, kMid});
+  Style pale = {s.font, s.material, {1, .93f, .55f, 1}};
+  text(panel, {{0, 1}, {1, 1}, {84, -20}, {-264, 46}, {.5f, 1}}, pale, 34, 18, Left, false, b.heading.id, b.heading.text);
+  if (!b.corner.empty()) text(panel, {{1, 1}, {1, 1}, {-64, -20}, {200, 46}, {1, 1}}, pale, 34, 18, Right, false, 0, b.corner);
+  text(panel, {{0, .5f}, {1, .5f}, {84, 2}, {-264, 72}, kMid}, s, 56, 26, Left, false, b.title.id, b.title.text);
+  text(panel, {{0, 0}, {1, 0}, {84, 20}, {-264, 50}, {.5f, 0}}, s, 36, 18, Left, false, b.body.id, b.body.text);
+  g_banner.set(go); g_panel.set(panel); g_time = 0; return true;
+}
+void banner_tick(float dt) {
+  static float wait;                                          // collect unlocks that arrive together
+  if (Obj panel = g_panel.get()) {
+    constexpr float in = .35f, stay = 5, out = .3f; float k; { std::lock_guard<std::mutex> l(g_mu); if (!g_queue.empty() && !g_queue.front().unlock && g_time < in + stay) g_time = std::max(g_time, in + stay - .1f); }   // a newer message replaces this one
+    g_time += std::min(dt, .05f);
+    if (g_time < in) { float t = g_time / in - 1; k = 1 + t * t * (2.7f * t + 1.7f); }                                           // slides in with a small overshoot, like the game's own pop-ups
+    else k = 1 - std::clamp((g_time - in - stay) / out, 0.f, 1.f);
+    V2 pos{24, 300 - 348 * k}; call(panel, "set_anchoredPosition", {&pos});
+    if (g_time > in + stay + out) { destroy(g_banner.get()); g_banner.set(nullptr); g_panel.set(nullptr); wait = 0; }
+    return;
+  }
+  Banner b; int n = 1; {
+    std::lock_guard<std::mutex> l(g_mu); if (g_queue.empty()) return; b = g_queue.front(); if (b.unlock) while (n < (int)g_queue.size() && g_queue[n].unlock) n++; }
+  if (b.unlock) {
+    if ((wait += dt) < .3f) return; auto rows = ach_rows(); int got = 0; for (auto& r : rows) got += r.unlocked; std::string progress = std::to_string(got) + " / " + std::to_string(rows.size());
+    if (n > 1) b.title = {0, progress}, b.body = {}; else b.corner = progress;                                                 // several at once, from progress already in the save
+  }
+  if (!banner_build(b)) return;
+  std::lock_guard<std::mutex> l(g_mu); g_queue.erase(g_queue.begin(), g_queue.begin() + n);
+}
+using SetState = SV void (*)(void*, int, int, void*, void*, void*);
+} // namespace
+
+void ach_ui_unlocked(int32_t title, int32_t desc) { std::lock_guard<std::mutex> l(g_mu); g_queue.push_back({{kAchievements, ""}, "", {title, ""}, {desc, ""}, "icon_award_star", true}); }
+void ui_banner(UiText heading, std::string corner, UiText title, UiText body, const char* icon) { std::lock_guard<std::mutex> l(g_mu); g_queue.push_back({heading, corner, title, body, icon, false}); }
+
+void ach_ui_open() {
+  Obj page = nullptr; each_loaded("Hardlight.UI", "SettingsPage", [&](Obj p) { if (!*(Obj*)(p + 0xf0) || !unbox<u8>(call(go_of(p), "get_activeInHierarchy"))) return false; page = p; return true; });
+  if (!page) { rt_log("achievements: the Settings page is not open"); return; }
+  Obj root = tr_of(go_of(page)); if (!name_of(root).starts_with("[AB] Content Root")) root = find(root, "[AB] Content Root");
+  Obj screen = root ? find(root, "[Container] Support tvOS") : nullptr; if (!screen) return;
+  g_page.screen.set(screen); build(screen, root); if (!g_page.root.get()) return;
+  void* method = *game<void**>(0x18aace0);                    // MethodInfo of StateMachine<SettingsPage.State>.SetState, filled in when the page opened
+  game<SetState>(0xb2cbe0)(*(void**)(page + 0xf0), kSupport, 1, nullptr, nullptr, method);
+  rt_log("achievements page opened");
+}
+
+// SettingsPage.Action_OnBack sends the Support screen back to Legal. Ours was opened from the first screen.
+extern "C" __declspec(dllexport) SV void ccr_settings_back(void* machine, int state, int force, void* a, void* b, void* method) {
+  game<SetState>(0xb2cbe0)(machine, page_visible() ? 0 : state, force, a, b, method);
+}
+
+void ach_ui_tick(unsigned pad_buttons, float pad_y) {
+  static LARGE_INTEGER freq, last; LARGE_INTEGER now; QueryPerformanceCounter(&now); if (!freq.QuadPart) { QueryPerformanceFrequency(&freq); last = now; }
+  float dt = std::min(.1f, (float)((double)(now.QuadPart - last.QuadPart) / freq.QuadPart)); last = now;
+  page_tick(pad_buttons, pad_y, dt); mp_ui_tick(); banner_tick(dt);
+}

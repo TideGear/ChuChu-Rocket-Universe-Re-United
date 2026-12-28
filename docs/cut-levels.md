@@ -13,7 +13,7 @@ The tested Mac edition has 489 level bundles. All 218 names from the tested iOS 
 
 One bundle contains two different versions of Clockwise Box. Both are listed, making **272 original choices and 140 optional repair copies**. The identifier ending in `.2` selects the work-in-progress version. The preview copy narrows the lookup to the selected entry without changing either original layout.
 
-Open Sesame loaded and accepted keyboard arrows. Two clients finished a short Bouncy Bouncy! match. Level 96 loaded after repairing its information link and scenery. **The Drop crashed during play** and remains listed with a warning. The other repair candidates have been checked for serialization only. Use `CutLevels.cmd --audit` to regenerate the local comparison.
+Open Sesame loaded and accepted keyboard arrows. Two clients finished a short Bouncy Bouncy! match. Level 96 loaded after repairing its information link and scenery. **The Drop** previously crashed on tightrope-bridge exit due to a recompiler trampoline bug in `tools/recomp.py`; after fixing that bug, The Drop now completes full Battle matches to Final Results. Two experimental repairs (`atkinson19_lockpicking` and `atkinson20_lockpick_challenge`) stalled on the loading screen with a missing-object exception, so unverified repairs remain marked experimental. Use `CutLevels.cmd --audit` to regenerate the local comparison.
 
 ## Likely duplicates
 

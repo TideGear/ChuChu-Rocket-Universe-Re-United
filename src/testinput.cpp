@@ -7,6 +7,7 @@
 #include <set>
 #include <xinput.h>
 int t_pads = -1; XINPUT_GAMEPAD t_pad;
+bool test_pad_key(int k); bool test_pad_down(int k); bool test_pad_up(int k);
 static HWND wnd();
 // Separate save directories for simultaneous scripted LAN clients.
 static SV void* test_save_path() {
@@ -27,11 +28,13 @@ void test_tick() {
   } else if (v == "m") mx = a, my = d; else if (v == "d") btn[0] = true; else if (v == "u") btn[0] = false; else if (v == "rd") btn[1] = true; else if (v == "ru") btn[1] = false;
   else if (v == "c") then({xy, "w 3", "d", "w 3", "u"}); else if (v == "r") then({xy, "w 3", "rd", "w 3", "ru"}); else if (v == "kd") keys.insert((int)a); else if (v == "ku") keys.erase((int)a);
   else if (v == "k") { std::string k = std::to_string((int)a); then({"kd " + k, "w 4", "ku " + k}); } else if (v == "w") wait_ = (int)a; else if (v == "s") scroll = a; else if (v == "pads") t_pads = (int)a;
-  else if (v == "pad") { unsigned b = 0; int x = 0, y = 0; sscanf(l.c_str(), "%*s %x %d %d", &b, &x, &y); t_pad = {}; t_pad.wButtons = (WORD)b; t_pad.sThumbLX = (SHORT)x; t_pad.sThumbLY = (SHORT)y; }
+  else if (v == "pad") { unsigned b = 0; int lx = 0, ly = 0, rx = 0, ry = 0, lt = 0, rt = 0; sscanf(l.c_str(), "%*s %x %d %d %d %d %d %d", &b, &lx, &ly, &rx, &ry, &lt, &rt); t_pad = {}; t_pad.wButtons = (WORD)b; t_pad.sThumbLX = (SHORT)lx; t_pad.sThumbLY = (SHORT)ly; t_pad.sThumbRX = (SHORT)rx; t_pad.sThumbRY = (SHORT)ry; t_pad.bLeftTrigger = (BYTE)lt; t_pad.bRightTrigger = (BYTE)rt; }
 }
 static HWND wnd() { static HWND h; if (!h) EnumWindows([](HWND w, LPARAM) -> BOOL { DWORD p; GetWindowThreadProcessId(w, &p); wchar_t c[64]; GetClassNameW(w, c, 64); if (p == GetCurrentProcessId() && !wcscmp(c, L"UnityWndClass")) { h = w; return FALSE; } return TRUE; }, 0); return h; }
 static SV int mb(int b) { return b >= 0 && b < 3 && btn[b]; } static SV int mbd(int b) { return b >= 0 && b < 3 && btn[b] && !pbtn[b]; } static SV int mbu(int b) { return b >= 0 && b < 3 && !btn[b] && pbtn[b]; }
-static SV int k(int c) { return keys.count(c); } static SV int kd(int c) { return keys.count(c) && !pkeys.count(c); } static SV int ku(int c) { return !keys.count(c) && pkeys.count(c); }
+static SV int k(int c) { return (t_pads > 0 && c >= 330 && c < 430) ? test_pad_key(c) : (int)keys.count(c); }
+static SV int kd(int c) { return (t_pads > 0 && c >= 330 && c < 430) ? test_pad_down(c) : (int)(keys.count(c) && !pkeys.count(c)); }
+static SV int ku(int c) { return (t_pads > 0 && c >= 330 && c < 430) ? test_pad_up(c) : (int)(!keys.count(c) && pkeys.count(c)); }
 static SV void mp(float* v) { RECT r = {}; GetClientRect(wnd(), &r); v[0] = mx; v[1] = r.bottom - my; v[2] = 0; } static SV void sd(float* v) { v[0] = 0; v[1] = scroll; }
 void* test_icall(std::string_view n) {
   if (n == "UnityEngine.Application::get_persistentDataPath" && getenv("CCR_TEST_SAVE")) return (void*)test_save_path;

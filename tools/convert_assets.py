@@ -26,7 +26,7 @@ def convert(src, dst):
             elif n == 'BuildSettings':
                 t = o.read_typetree(); t['m_GraphicsAPIs'] = [2]; o.save_typetree(t)
             elif n == 'PlayerSettings':
-                t = o.read_typetree(); t.update(productName='ChuChu Rocket! Universe', defaultScreenWidth=1920, defaultScreenHeight=1080, displayResolutionDialog=0, resizableWindow=True, allowFullscreenSwitch=True, visibleInBackground=True, submitAnalytics=False)
+                t = o.read_typetree(); t.update(productName='ChuChu Rocket! Universe', defaultIsNativeResolution=True, defaultScreenWidth=3840, defaultScreenHeight=2160, fullscreenMode=1, displayResolutionDialog=0, resizableWindow=True, allowFullscreenSwitch=True, visibleInBackground=True, submitAnalytics=False)
                 o.save_typetree(t)
     data = top.save(packer='lz4') if top.__class__.__name__ == 'BundleFile' else top.save()
     os.makedirs(os.path.dirname(dst), exist_ok=True)

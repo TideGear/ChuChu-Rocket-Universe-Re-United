@@ -26,13 +26,11 @@
   "saves": ["{data}/saves"],
   "settings": [
     {
-      "id": "network",
+      "id": "mode",
       "label": "Play mode",
       "in": "args",
       "choices": [
-        {"label": "Local CPU opponents", "args": []},
-        {"label": "Host a LAN game", "args": ["--mode", "host"]},
-        {"label": "Join a LAN game", "args": ["--mode", "join"]},
+        {"label": "Full game", "args": []},
         {"label": "Cut levels (experimental)", "args": ["--cut"]}
       ]
     },

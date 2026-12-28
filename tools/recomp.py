@@ -82,7 +82,8 @@ def landing_pad(fn, lsda, site):
         if fn + s <= site < fn + s + l: return lp or None
     return None
 
-fs = im.function_starts(); caves = 0; stubs_lo = im.sec('__stubs').va
+fs = im.function_starts(); caves = 0; stubs = im.sec('__stubs')
+valid_calls = set(fs) | set(range(stubs.va, stubs.va + stubs.size, 6))
 covered = im.unwind_end
 for i, (f, enc, lsda) in enumerate(uw):
     end = uw[i + 1][0] if i + 1 < len(uw) else covered
@@ -90,7 +91,7 @@ for i, (f, enc, lsda) in enumerate(uw):
     site = end - 5
     if site > f and mem[site] == 0xE8 and i + 1 < len(uw):
         tgt = end + struct.unpack_from('<i', mem, site + 1)[0]
-        if not 0xe90 <= tgt < 0x12fa668: continue            # bytes that merely look like a call
+        if tgt not in valid_calls: continue                  # bytes inside another instruction that merely look like a call
         assert landing_pad(f, lsda, site) is None, hex(site)
         while len(ccr) % 16: ccr.append(0xCC)
         o = len(ccr); ccr.extend(b'\xE8' + rel(o + 1, tgt + DELTA) + b'\x0F\x0B\xCC')
@@ -115,13 +116,37 @@ while len(ccr) % 16: ccr.append(0xCC)
 entry = len(ccr); ccr.extend(b'\x4C\x8D\x0D' + b'\0' * 4 + b'\xFF\x25' + b'\0' * 4)
 while len(ccr) % 16: ccr.append(0xCC)
 pers = len(ccr); ccr.extend(b'\xFF\x25' + b'\0' * 4)
-# Route the one GameplayControllerManager.OnUpdate call through our input
-# adapter. It calls the original with the same ABI before checking the keys.
-site = 0x43c377
-if mem[site] != 0xe8 or site + 5 + struct.unpack_from('<i', mem, site + 1)[0] != 0x43a6b0:
-    raise ValueError("Unrecognized gameplay update call")
-controls = len(ccr); ccr.extend(b'\xFF\x25' + b'\0' * 4)
-struct.pack_into('<i', mem, site + 1, CCR + controls - (site + DELTA + 5))
+# Route GameplayControllerManager.OnUpdate and the HLSelectable/HLInputModule
+# selection hooks through CcrRuntime.dll. Each site is a 5-byte call (E8) or
+# post-epilogue tail-jump (E9), so .pdata unwind ranges remain unchanged.
+HOOKS = [
+    (0x43c377, 0xe8, 0x43a6b0, b'ccr_gameplay_update'),
+    (0x4983db, 0xe9, 0x77f590, b'ccr_is_object_selected'),
+    (0x4904bc, 0xe9, 0x491170, b'ccr_selectable_pointer_enter'),
+    (0x49046a, 0xe8, 0x491170, b'ccr_selectable_pointer_enter'),
+    (0x49053c, 0xe9, 0x491170, b'ccr_selectable_pointer_exit'),
+    (0x4904f4, 0xe8, 0x491170, b'ccr_selectable_pointer_exit'),
+    (0x49051e, 0xe9, 0x491170, b'ccr_selectable_pointer_exit'),
+    (0x77f474, 0xe9, 0x75ed20, b'ccr_set_selected_object'),
+    (0x7615fe, 0xe9, 0x75ed20, b'ccr_set_selected_object'),   # pages choosing their first button
+    (0x77f83c, 0xe8, 0x780e10, b'ccr_process_mouse_event'),
+    (0x2c77d1, 0xe9, 0xb2cbe0, b'ccr_settings_back'),
+    (0x2db22f, 0xe8, 0x2db5b0, b'ccr_lobby_show'),
+    (0x2df861, 0xe9, 0x781590, b'ccr_lobby_share'),
+]
+hook_thunks = []
+hook_sym_index = {}
+unique_hook_syms = []
+for site, op, expected_tgt, sym_name in HOOKS:
+    actual_tgt = site + 5 + struct.unpack_from('<i', mem, site + 1)[0]
+    if mem[site] != op or actual_tgt != expected_tgt:
+        raise ValueError(f"Unrecognized hook site {hex(site)} for {sym_name.decode()}: op={hex(mem[site])} tgt={hex(actual_tgt)}")
+    if sym_name not in hook_sym_index:
+        hook_sym_index[sym_name] = len(unique_hook_syms)
+        unique_hook_syms.append(sym_name)
+    thunk = len(ccr); ccr.extend(b'\xFF\x25' + b'\0' * 4)
+    struct.pack_into('<i', mem, site + 1, CCR + thunk - (site + DELTA + 5))
+    hook_thunks.append((thunk, hook_sym_index[sym_name]))
 
 RD = al(CCR + len(ccr), 0x1000); rd = bytearray()
 def put(b, a=8):
@@ -132,15 +157,17 @@ sr = put(bytes(strs)); br = put(bytes(bt)); er = put(et)
 rd[0:44] = struct.pack('<11I', 0x31524343, DELTA, nb, br, sr, mi.va + DELTA, mi.size // 8, er, len(ex), data.va + DELTA, data.vs)
 for o in fixh: struct.pack_into('<I', xd, o, CCR + pers)
 xr = put(bytes(xd), 4)
-# imports: CcrRuntime.dll!ccr_image_main, ccr_personality
+# imports: CcrRuntime.dll!ccr_image_main, ccr_personality, and runtime hooks
 n1 = put(b'\0\0ccr_image_main\0', 2); n2 = put(b'\0\0ccr_personality\0', 2); dn = put(b'CcrRuntime.dll\0', 2)
-n3 = put(b'\0\0ccr_gameplay_update\0', 2)
-imports = struct.pack('<4Q', n1, n2, n3, 0)
+hook_names = [put(b'\0\0' + sym_name + b'\0', 2) for sym_name in unique_hook_syms]
+import_entries = [n1, n2, *hook_names, 0]
+imports = struct.pack(f'<{len(import_entries)}Q', *import_entries)
 ilt = put(imports); iat = put(imports)
 imp = put(struct.pack('<5I', ilt, 0, 0, dn, iat) + b'\0' * 20, 4)
 struct.pack_into('<i', ccr, entry + 3, hdr - (CCR + entry + 7)); struct.pack_into('<i', ccr, entry + 9, iat - (CCR + entry + 13))
 struct.pack_into('<i', ccr, pers + 2, iat + 8 - (CCR + pers + 6))
-struct.pack_into('<i', ccr, controls + 2, iat + 16 - (CCR + controls + 6))
+for thunk, sym_idx in hook_thunks:
+    struct.pack_into('<i', ccr, thunk + 2, iat + (2 + sym_idx) * 8 - (CCR + thunk + 6))
 # exports (forwarders)
 names = sorted(n[1:] for n in ex if n.startswith('_il2cpp_'))
 exo = al(len(rd), 16); exr = RD + exo; rd.extend(b'\0' * (exo - len(rd)))

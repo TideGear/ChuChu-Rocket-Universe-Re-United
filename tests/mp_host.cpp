@@ -1,0 +1,14 @@
+// Runs src/multiplayer.cpp without the game: commands on stdin, answers and the log on stdout. Built and driven by tests/test_multiplayer.py.
+#include "../src/multiplayer.h"
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+void rt_log(const char* f, ...) { va_list a; va_start(a, f); printf("log "); vprintf(f, a); puts(""); va_end(a); }
+int main() {
+  setvbuf(stdout, nullptr, _IONBF, 0); printf("port %d\n", mp_start()); char b[1024];
+  while (fgets(b, sizeof b, stdin)) {
+    b[strcspn(b, "\r\n")] = 0; std::string s = b;
+    if (s == "online") mp_online(true); else if (s == "offline") mp_online(false); else if (s == "state") printf("state %d\n", (int)mp_state());
+    else if (s.rfind("invite ", 0) == 0) printf("invite %s\n", mp_invite(s.substr(7)).c_str()); else if (s.rfind("accept ", 0) == 0) printf("accept %s\n", mp_accept(s.substr(7)).c_str());
+  }
+}
