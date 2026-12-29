@@ -106,7 +106,8 @@ jobs:
             echo "$out" | grep -E "LOAD|TEXTREL" || true
             python3 -c 'import re, sys; so, out = sys.argv[1], sys.argv[2]; assert "TEXTREL" not in out, f"TEXTREL in {so}"; aligns = [int(m.group(1), 16) for m in re.finditer(r"^\s*LOAD\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+[RWE ]+\s+(0x[0-9a-f]+)", out, re.M)]; assert aligns and all(a >= 0x4000 for a in aligns), f"Bad LOAD align in {so}: {[hex(a) for a in aligns]}"; print(f"{so}: {len(aligns)} LOAD, min {hex(min(aligns))}, 0 TEXTREL")' "$so" "$out"
           done
-          "$BIN/llvm-nm" -D --defined-only dist/libccr_android_rt.so | grep -q Java_com_unity3d_player_UnityPlayerActivity_nativeInitReUnited
+          syms="$("$BIN/llvm-nm" -D --defined-only dist/libccr_android_rt.so)"
+          grep -q Java_com_unity3d_player_UnityPlayerActivity_nativeInitReUnited <<< "$syms"
 
       - uses: actions/upload-artifact@v4
         with:
