@@ -41,11 +41,17 @@ int rt_net_connect(int fd, const void* linux_addr, uint32_t addrlen) {
 }
 
 extern "C" __attribute__((visibility("default"))) JNIEXPORT void JNICALL
-Java_com_unity3d_player_UnityPlayerActivity_nativeInitReUnited(JNIEnv* env, jclass, jstring defs_path, jstring save_dir) {
+Java_com_unity3d_player_UnityPlayerActivity_nativeInitReUnited(
+    JNIEnv* env, jclass, jstring defs_path, jstring save_dir, jstring streaming_dir) {
   if (save_dir) {
     const char* sutf = env->GetStringUTFChars(save_dir, nullptr);
     if (sutf && *sutf) rt_plugins_set_save_dir(sutf);
     if (sutf) env->ReleaseStringUTFChars(save_dir, sutf);
+  }
+  if (streaming_dir) {
+    const char* sautf = env->GetStringUTFChars(streaming_dir, nullptr);
+    if (sautf && *sautf) rt_set_streaming_assets_dir(sautf);
+    if (sautf) env->ReleaseStringUTFChars(streaming_dir, sautf);
   }
   if (!defs_path) return;
   const char* utf = env->GetStringUTFChars(defs_path, nullptr);

@@ -153,18 +153,23 @@ static_assert(sizeof(DarwinString) == 24, "DarwinString must be 24 bytes");
 
 static constexpr size_t kNpos = std::numeric_limits<size_t>::max();
 
-static void ds_ctor_copy(DarwinString* s, const DarwinString* o) {
+static DarwinString* ds_ctor_copy(DarwinString* s, const DarwinString* o) {
   s->init_empty();
   s->assign_buf(o->c_str(), o->size());
+  return s;
 }
-static void ds_ctor_sub(DarwinString* s, const DarwinString* o, size_t pos, size_t n, const void*) {
+static DarwinString* ds_ctor_sub(DarwinString* s, const DarwinString* o, size_t pos, size_t n, const void*) {
   s->init_empty();
   size_t osz = o->size();
   if (pos > osz) throw std::out_of_range("basic_string");
   size_t cnt = std::min(n, osz - pos);
   s->assign_buf(o->c_str() + pos, cnt);
+  return s;
 }
-static void ds_dtor(DarwinString* s) { s->destroy(); }
+static DarwinString* ds_dtor(DarwinString* s) {
+  s->destroy();
+  return s;
+}
 static DarwinString* ds_assign_str(DarwinString* s, const DarwinString* o) {
   if (s != o) s->assign_buf(o->c_str(), o->size());
   return s;
@@ -280,8 +285,14 @@ static DarwinString ds_plus_cs(const char* a, const DarwinString* b) {
 static void throw_vec_len() { throw std::length_error("vector"); }
 static void throw_str_len() { throw std::length_error("basic_string"); }
 static void throw_str_oor() { throw std::out_of_range("basic_string"); }
-static void logic_error_ctor(std::logic_error* e, const char* m) { new (e) std::logic_error(m); }
-static void length_error_dtor(std::length_error* e) { e->~length_error(); }
+static std::logic_error* logic_error_ctor(std::logic_error* e, const char* m) {
+  new (e) std::logic_error(m);
+  return e;
+}
+static std::length_error* length_error_dtor(std::length_error* e) {
+  e->~length_error();
+  return e;
+}
 static void w_terminate() {
   rt_log("std::terminate called");
   if (auto e = std::current_exception()) {

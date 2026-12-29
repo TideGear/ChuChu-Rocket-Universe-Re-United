@@ -183,15 +183,21 @@ def build_apk(
 
     unaligned = stage / "unaligned.apk"
     aligned = stage / "aligned.apk"
-    subprocess.run(
-        [
-            str(bt / f"aapt2{exe}"), "link",
-            "--manifest", str(ROOT / "android_relink/AndroidManifest.xml"),
-            "-I", str(android_jar),
-            "-o", str(unaligned),
-        ],
-        check=True,
-    )
+    link_cmd = [
+        str(bt / f"aapt2{exe}"), "link",
+        "--manifest", str(ROOT / "android_relink/AndroidManifest.xml"),
+        "-I", str(android_jar),
+        "-o", str(unaligned),
+    ]
+    res_dir = ROOT / "android_relink/res"
+    if res_dir.is_dir():
+        res_flat = stage / "res_flat.zip"
+        subprocess.run(
+            [str(bt / f"aapt2{exe}"), "compile", "--dir", str(res_dir), "-o", str(res_flat)],
+            check=True,
+        )
+        link_cmd.append(str(res_flat))
+    subprocess.run(link_cmd, check=True)
 
     # Insert classes.dex (deflated), all 4 ARM64 .so libraries (ZIP_STORED), and all assets (ZIP_STORED for direct mmap).
     with zipfile.ZipFile(unaligned, "a", allowZip64=True) as apk:

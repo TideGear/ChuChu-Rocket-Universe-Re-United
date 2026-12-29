@@ -1,6 +1,7 @@
 #include "rt_android.h"
 
 #include <android/log.h>
+#include <dlfcn.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +17,38 @@ const CcrAndroidHeader* g_hdr = nullptr;
 static std::unordered_map<std::string, void*> g_syms;
 static std::unordered_map<std::string, void*> g_exports;
 static void* (*g_orig_string_new)(const char*) = nullptr;
+static std::string g_streaming_dir;
+
+void rt_set_streaming_assets_dir(const char* dir) {
+  g_streaming_dir = dir ? dir : "";
+  rt_log("streamingAssetsPath override set: %s", g_streaming_dir.c_str());
+}
+
+static bool is_streaming_assets_icall(const char* name) {
+  if (!name) return false;
+  static constexpr const char* kTarget = "UnityEngine.Application::get_streamingAssetsPath";
+  static constexpr size_t kLen = 48;
+  return strncmp(name, kTarget, kLen) == 0 && (name[kLen] == '\0' || name[kLen] == '(');
+}
+
+static bool is_video_prepare_icall(const char* name) {
+  if (!name) return false;
+  static constexpr const char* kTarget = "UnityEngine.Video.VideoPlayer::Prepare";
+  static constexpr size_t kLen = 38;
+  return strncmp(name, kTarget, kLen) == 0 && (name[kLen] == '\0' || name[kLen] == '(');
+}
+
+static void* ccr_get_streaming_assets_path() {
+  return rt_il2cpp_string_new(g_streaming_dir.c_str());
+}
+
+static void ccr_video_player_prepare(void* self) {
+  rt_log("video: skipping incompatible HEVC splash VideoPlayer::Prepare");
+  if (!g_img_base || !self) return;
+  // VideoPlayer::InvokeErrorReceivedCallback_Internal(VideoPlayer source, string errorStr, MethodInfo*)
+  using ErrCb = void (*)(void*, void*, void*);
+  reinterpret_cast<ErrCb>(g_img_base + 0x171C22C)(self, rt_il2cpp_string_new("Android video skipped"), nullptr);
+}
 
 void rt_log(const char* fmt, ...) {
   char buf[1024];
@@ -208,6 +241,12 @@ int ccr_il2cpp_init(const char* domain_name) {
   auto add_fn = reinterpret_cast<void (*)(const char*, void*)>(
       g_img_base + g_hdr->orig_il2cpp_add_internal_call);
   g_unity_add_icall = add_fn;
+  if (!g_streaming_dir.empty()) {
+    add_fn("UnityEngine.Application::get_streamingAssetsPath",
+           reinterpret_cast<void*>(ccr_get_streaming_assets_path));
+  }
+  add_fn("UnityEngine.Video.VideoPlayer::Prepare",
+         reinterpret_cast<void*>(ccr_video_player_prepare));
   rt_register_extra_icalls(add_fn);
   return rc;
 }
@@ -222,11 +261,22 @@ void ccr_il2cpp_set_data_dir(const char* dir) {
 __attribute__((visibility("default")))
 void ccr_il2cpp_add_internal_call(const char* name, void* method) {
   using Fn = void (*)(const char*, void*);
+  if (!g_streaming_dir.empty() && is_streaming_assets_icall(name)) {
+    method = reinterpret_cast<void*>(ccr_get_streaming_assets_path);
+  } else if (is_video_prepare_icall(name)) {
+    method = reinterpret_cast<void*>(ccr_video_player_prepare);
+  }
   reinterpret_cast<Fn>(g_img_base + g_hdr->orig_il2cpp_add_internal_call)(name, method);
 }
 
 __attribute__((visibility("default")))
 void* ccr_il2cpp_resolve_icall(const char* name) {
+  if (!g_streaming_dir.empty() && is_streaming_assets_icall(name)) {
+    return reinterpret_cast<void*>(ccr_get_streaming_assets_path);
+  }
+  if (is_video_prepare_icall(name)) {
+    return reinterpret_cast<void*>(ccr_video_player_prepare);
+  }
   using Fn = void* (*)(const char*);
   return reinterpret_cast<Fn>(g_img_base + g_hdr->orig_il2cpp_resolve_icall)(name);
 }
@@ -236,6 +286,72 @@ void ccr_il2cpp_shutdown() {
   rt_log("il2cpp_shutdown()");
   using Fn = void (*)();
   reinterpret_cast<Fn>(g_img_base + g_hdr->orig_il2cpp_shutdown)();
+}
+
+__attribute__((visibility("default")))
+uint32_t ccr_il2cpp_method_get_param_count(const void* method) {
+  if (!method) return 0;
+  static auto orig = reinterpret_cast<uint32_t (*)(const void*)>(
+      rt_img_export("_il2cpp_method_get_param_count"));
+  return orig ? orig(method) : 0;
+}
+
+__attribute__((visibility("default")))
+void* ccr_il2cpp_class_get_method_from_name(void* klass, const char* name, int args_count) {
+  if (!klass) return nullptr;
+  static auto orig = reinterpret_cast<void* (*)(void*, const char*, int)>(
+      rt_img_export("_il2cpp_class_get_method_from_name"));
+  void* res = orig ? orig(klass, name, args_count) : nullptr;
+  if (!res) {
+    static int s_logged = 0;
+    if (s_logged < 30) {
+      ++s_logged;
+      rt_log("il2cpp: missing method %s (args=%d)", name ? name : "(null)", args_count);
+    }
+  }
+  return res;
+}
+
+__attribute__((visibility("default")))
+void* ccr_il2cpp_runtime_invoke(const void* method, void* obj, void** params, void** exc) {
+  if (!method) {
+    if (exc) *exc = nullptr;
+    static int s_logged = 0;
+    if (s_logged < 20) {
+      ++s_logged;
+      void* ret = __builtin_return_address(0);
+      Dl_info di{};
+      dladdr(ret, &di);
+      uintptr_t off = di.dli_fbase ? (reinterpret_cast<uintptr_t>(ret) - reinterpret_cast<uintptr_t>(di.dli_fbase)) : 0;
+      rt_log("il2cpp: runtime_invoke(NULL) from %s + 0x%lx", di.dli_fname ? di.dli_fname : "?",
+             static_cast<unsigned long>(off));
+    }
+    return nullptr;
+  }
+  static auto orig = reinterpret_cast<void* (*)(const void*, void*, void**, void**)>(
+      rt_img_export("_il2cpp_runtime_invoke"));
+  return orig ? orig(method, obj, params, exc) : nullptr;
+}
+
+__attribute__((visibility("default")))
+void* ccr_il2cpp_runtime_invoke_convert_args(const void* method, void* obj, void** params, int param_count, void** exc) {
+  if (!method) {
+    if (exc) *exc = nullptr;
+    static int s_logged = 0;
+    if (s_logged < 20) {
+      ++s_logged;
+      void* ret = __builtin_return_address(0);
+      Dl_info di{};
+      dladdr(ret, &di);
+      uintptr_t off = di.dli_fbase ? (reinterpret_cast<uintptr_t>(ret) - reinterpret_cast<uintptr_t>(di.dli_fbase)) : 0;
+      rt_log("il2cpp: runtime_invoke_convert_args(NULL) from %s + 0x%lx", di.dli_fname ? di.dli_fname : "?",
+             static_cast<unsigned long>(off));
+    }
+    return nullptr;
+  }
+  static auto orig = reinterpret_cast<void* (*)(const void*, void*, void**, int, void**)>(
+      rt_img_export("_il2cpp_runtime_invoke_convert_args"));
+  return orig ? orig(method, obj, params, param_count, exc) : nullptr;
 }
 
 }  // extern "C"

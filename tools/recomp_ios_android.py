@@ -77,6 +77,10 @@ WRAPPED_IL2CPP = [
     "il2cpp_add_internal_call",
     "il2cpp_resolve_icall",
     "il2cpp_shutdown",
+    "il2cpp_method_get_param_count",
+    "il2cpp_class_get_method_from_name",
+    "il2cpp_runtime_invoke",
+    "il2cpp_runtime_invoke_convert_args",
 ]
 
 # Runtime GOT imports resolved by Android linker64 from libccr_android_rt.so
@@ -88,6 +92,10 @@ GOT_IMPORTS = [
     "ccr_il2cpp_add_internal_call",
     "ccr_il2cpp_resolve_icall",
     "ccr_il2cpp_shutdown",
+    "ccr_il2cpp_method_get_param_count",
+    "ccr_il2cpp_class_get_method_from_name",
+    "ccr_il2cpp_runtime_invoke",
+    "ccr_il2cpp_runtime_invoke_convert_args",
     "ccr_op_new",
     "ccr_op_delete",
 ]

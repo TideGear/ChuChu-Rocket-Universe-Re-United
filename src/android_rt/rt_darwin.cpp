@@ -229,38 +229,96 @@ static int linux_to_darwin_oflags(int f) {
   if (f & O_CLOEXEC) out |= 0x01000000;
   return out;
 }
-static int d_open(const char* path, int flags, ...) {
-  int mode = 0;
-  if (flags & 0x200) {
-    va_list ap;
-    va_start(ap, flags);
-    mode = va_arg(ap, int);
-    va_end(ap);
-  }
+// -----------------------------------------------------------------------------
+// Darwin ARM64 -> Bionic AAPCS64 variadic & va_list adapters.
+// Apple Clang passes all variadic arguments on the stack in 8-byte slots and
+// defines va_list as a flat char*. AAPCS64 va_list uses {__stack, __gr_top,
+// __vr_top, __gr_offs, __vr_offs}; with __gr_offs = __vr_offs = 0 every va_arg
+// reads directly from __stack.
+// -----------------------------------------------------------------------------
+static va_list make_bionic_va(void* darwin_sp) {
+  struct Aapcs64Va {
+    void* stack;
+    void* gr_top;
+    void* vr_top;
+    int gr_offs;
+    int vr_offs;
+  };
+  static_assert(sizeof(Aapcs64Va) == sizeof(va_list), "AAPCS64 va_list size mismatch");
+  Aapcs64Va a{darwin_sp, nullptr, nullptr, 0, 0};
+  va_list out;
+  memcpy(&out, &a, sizeof(out));
+  return out;
+}
+
+extern "C" {
+int ccr_d_vsnprintf(char* s, size_t n, const char* fmt, void* darwin_sp) {
+  return vsnprintf(s, n, fmt, make_bionic_va(darwin_sp));
+}
+int ccr_d_vsnprintf_chk(char* s, size_t n, int, size_t, const char* fmt, void* darwin_sp) {
+  return vsnprintf(s, n, fmt, make_bionic_va(darwin_sp));
+}
+int ccr_d_vsprintf(char* s, const char* fmt, void* darwin_sp) {
+  return vsprintf(s, fmt, make_bionic_va(darwin_sp));
+}
+int ccr_d_vsscanf(const char* s, const char* fmt, void* darwin_sp) {
+  return vsscanf(s, fmt, make_bionic_va(darwin_sp));
+}
+int ccr_d_vfprintf(FILE* f, const char* fmt, void* darwin_sp) {
+  return vfprintf(f, fmt, make_bionic_va(darwin_sp));
+}
+int ccr_d_vprintf(const char* fmt, void* darwin_sp) {
+  return vprintf(fmt, make_bionic_va(darwin_sp));
+}
+int ccr_d_open(const char* path, int flags, void* darwin_sp) {
+  int mode = (flags & 0x200) ? static_cast<int>(*static_cast<const uint64_t*>(darwin_sp)) : 0;
   return sync_err(open(path, darwin_to_linux_oflags(flags), mode));
 }
-static int d_fcntl(int fd, int cmd, ...) {
-  va_list ap;
-  va_start(ap, cmd);
-  long arg = va_arg(ap, long);
-  va_end(ap);
+int ccr_d_fcntl(int fd, int cmd, void* darwin_sp) {
   if (cmd == 3) {  // F_GETFL
     int r = fcntl(fd, F_GETFL);
     return r < 0 ? sync_err(r) : linux_to_darwin_oflags(r);
   }
+  long arg = *static_cast<const long*>(darwin_sp);
   if (cmd == 4) {  // F_SETFL
     return sync_err(fcntl(fd, F_SETFL, darwin_to_linux_oflags(static_cast<int>(arg))));
   }
   return sync_err(fcntl(fd, cmd, arg));
 }
-static int d_ioctl(int fd, unsigned long req, ...) {
-  va_list ap;
-  va_start(ap, req);
-  void* arg = va_arg(ap, void*);
-  va_end(ap);
+int ccr_d_ioctl(int fd, unsigned long req, void* darwin_sp) {
+  void* arg = *static_cast<void* const*>(darwin_sp);
   if (req == 0x8004667EUL) req = FIONBIO;
   if (req == 0x4004667FUL) req = FIONREAD;
   return sync_err(ioctl(fd, static_cast<int>(req), arg));
+}
+}  // extern "C"
+
+__attribute__((naked)) static void d_snprintf() {
+  asm volatile("mov x3, sp\n b ccr_d_vsnprintf\n");
+}
+__attribute__((naked)) static void d_snprintf_chk() {
+  asm volatile("mov x5, sp\n b ccr_d_vsnprintf_chk\n");
+}
+__attribute__((naked)) static void d_sprintf() {
+  asm volatile("mov x2, sp\n b ccr_d_vsprintf\n");
+}
+__attribute__((naked)) static void d_sscanf() {
+  asm volatile("mov x2, sp\n b ccr_d_vsscanf\n");
+}
+__attribute__((naked)) static void d_fprintf() {
+  asm volatile("mov x2, sp\n b ccr_d_vfprintf\n");
+}
+__attribute__((naked)) static void d_printf() {
+  asm volatile("mov x1, sp\n b ccr_d_vprintf\n");
+}
+__attribute__((naked)) static void d_open() {
+  asm volatile("mov x2, sp\n b ccr_d_open\n");
+}
+__attribute__((naked)) static void d_fcntl() {
+  asm volatile("mov x2, sp\n b ccr_d_fcntl\n");
+}
+__attribute__((naked)) static void d_ioctl() {
+  asm volatile("mov x2, sp\n b ccr_d_ioctl\n");
 }
 static void* d_mmap(void* addr, size_t len, int prot, int flags, int fd, off_t off) {
   int lf = 0;
@@ -779,9 +837,6 @@ static void* d_memmove_chk(void* dst, const void* src, size_t len, size_t) {
 static void* d_memset_chk(void* dst, int c, size_t len, size_t) {
   return memset(dst, c, len);
 }
-static int d_vsnprintf_chk(char* s, size_t n, int, size_t, const char* fmt, va_list ap) {
-  return vsnprintf(s, n, fmt, ap);
-}
 static void d_chk_fail() { rt_log("FATAL: stack canary corrupted"); abort(); }
 static int d_maskrune(int c, unsigned long f) {
   if (c < 0 || c > 127) return 0;
@@ -900,7 +955,8 @@ const CcrSym g_darwin_syms[] = {
     E("___tolower", d_tolower),
     E("___memmove_chk", d_memmove_chk),
     E("___memset_chk", d_memset_chk),
-    E("___vsnprintf_chk", d_vsnprintf_chk),
+    E("___snprintf_chk", d_snprintf_chk),
+    E("___vsnprintf_chk", ccr_d_vsnprintf_chk),
     E("___sincos_stret", d_sincos),
     E("___sincosf_stret", d_sincosf),
     E("___exp10f", d_exp10f),
@@ -1082,9 +1138,11 @@ const CcrSym g_darwin_syms[] = {
     E("_setlocale", setlocale),
     E("_sin", M1(sin)),
     E("_sinf", sinf),
-    E("_snprintf", snprintf),
-    E("_sprintf", sprintf),
-    E("_sscanf", sscanf),
+    E("_fprintf", d_fprintf),
+    E("_printf", d_printf),
+    E("_snprintf", d_snprintf),
+    E("_sprintf", d_sprintf),
+    E("_sscanf", d_sscanf),
     E("_strchr", static_cast<char* (*)(char*, int)>(strchr)),
     E("_strcmp", strcmp),
     E("_strcpy", strcpy),
@@ -1110,8 +1168,8 @@ const CcrSym g_darwin_syms[] = {
     E("_uname", uname),
     E("_unlink", unlink),
     E("_unsetenv", unsetenv),
-    E("_vfprintf", vfprintf),
-    E("_vsnprintf", vsnprintf),
+    E("_vfprintf", ccr_d_vfprintf),
+    E("_vsnprintf", ccr_d_vsnprintf),
     E("_write", d_write),
     {nullptr, nullptr},
 };

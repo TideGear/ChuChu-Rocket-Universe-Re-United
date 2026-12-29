@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Window;
@@ -12,6 +13,9 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.Enumeration;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 /**
  * Minimal Unity 2020.3.12f1 Activity hosting the relinked iOS 1.3.0 ARM64 libil2cpp.so.
@@ -22,27 +26,76 @@ public class UnityPlayerActivity extends Activity implements IUnityPlayerLifecyc
         System.loadLibrary("ccr_android_rt");
     }
 
-    private static native void nativeInitReUnited(String defsPath, String saveDir);
+    private static native void nativeInitReUnited(String defsPath, String saveDir, String streamingDir);
 
     protected UnityPlayer mUnityPlayer;
+
+    private void extractStreamingAssets(File saDir) {
+        File marker = new File(saDir, ".extracted_v1");
+        if (marker.isFile()) return;
+        String[] prefixes = new String[] {
+            "assets/AssetBundles/",
+            "assets/Game Definitions/",
+            "assets/Language Strings/",
+            "assets/Legal Text/"
+        };
+        int count = 0;
+        long bytes = 0;
+        long t0 = System.currentTimeMillis();
+        byte[] buf = new byte[65536];
+        try (ZipFile zip = new ZipFile(getApplicationInfo().sourceDir)) {
+            Enumeration<? extends ZipEntry> entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry e = entries.nextElement();
+                if (e.isDirectory()) continue;
+                String name = e.getName();
+                if (name.contains("..")) continue;
+                boolean match = false;
+                for (String p : prefixes) {
+                    if (name.startsWith(p)) {
+                        match = true;
+                        break;
+                    }
+                }
+                if (!match) continue;
+                File outFile = new File(saDir, name.substring("assets/".length()));
+                File parent = outFile.getParentFile();
+                if (parent != null && !parent.isDirectory()) {
+                    parent.mkdirs();
+                }
+                try (InputStream in = zip.getInputStream(e);
+                     OutputStream out = new FileOutputStream(outFile)) {
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        bytes += n;
+                    }
+                }
+                count++;
+            }
+            if (saDir.isDirectory() || saDir.mkdirs()) {
+                try (OutputStream out = new FileOutputStream(marker)) {
+                    out.write('1');
+                }
+            }
+            Log.i("CcrReUnited", "Extracted " + count + " streaming assets (" + bytes + " bytes) in "
+                    + (System.currentTimeMillis() - t0) + " ms");
+        } catch (IOException ex) {
+            Log.e("CcrReUnited", "Failed extracting streaming assets: " + ex);
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(savedInstanceState);
-        File defsFile = new File(getFilesDir(), "game_definitions.bytes");
-        if (!defsFile.isFile() || defsFile.length() == 0) {
-            try (InputStream in = getAssets().open("Game Definitions/game_definitions.bytes");
-                 OutputStream out = new FileOutputStream(defsFile)) {
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            } catch (IOException ignored) {
-            }
-        }
-        if (defsFile.isFile() && defsFile.length() > 0) {
-            nativeInitReUnited(defsFile.getAbsolutePath(), getFilesDir().getAbsolutePath());
-        }
+        File saDir = new File(getFilesDir(), "sa");
+        extractStreamingAssets(saDir);
+        File defsFile = new File(saDir, "Game Definitions/game_definitions.bytes");
+        nativeInitReUnited(
+                defsFile.isFile() ? defsFile.getAbsolutePath() : "",
+                getFilesDir().getAbsolutePath(),
+                saDir.getAbsolutePath());
         mUnityPlayer = new UnityPlayer(this, this);
         setContentView(mUnityPlayer);
         mUnityPlayer.requestFocus();
