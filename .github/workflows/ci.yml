@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   apple:
-    name: macOS dylib & iOS framework
+    name: macOS dylib, iOS framework & server
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,9 +19,10 @@ jobs:
       - name: Build x86_64 libReUnitedMac.dylib
         run: |
           mkdir -p dist/ReUnitediOS.framework
-          clang++ -arch x86_64 -std=c++20 -O2 -dynamiclib \
+          clang++ -arch x86_64 -std=c++20 -O2 -dynamiclib -DCCR_STANDALONE_MP \
             -install_name "@executable_path/../Frameworks/libReUnitedMac.dylib" \
             src/macos/reunited_mac.cpp \
+            src/multiplayer.cpp \
             -o dist/libReUnitedMac.dylib
           lipo -info dist/libReUnitedMac.dylib
           otool -L dist/libReUnitedMac.dylib
@@ -29,18 +30,21 @@ jobs:
       - name: Build arm64 ReUnitediOS.framework
         run: |
           xcrun --sdk iphoneos clang++ -arch arm64 -miphoneos-version-min=13.0 \
-            -std=c++20 -O2 -dynamiclib \
+            -std=c++20 -O2 -dynamiclib -DCCR_STANDALONE_MP \
             -install_name "@rpath/ReUnitediOS.framework/ReUnitediOS" \
             src/ios/reunited_ios.cpp \
+            src/multiplayer.cpp \
             -o dist/ReUnitediOS.framework/ReUnitediOS
           cp src/ios/Info.plist dist/ReUnitediOS.framework/Info.plist
           lipo -info dist/ReUnitediOS.framework/ReUnitediOS
           otool -L dist/ReUnitediOS.framework/ReUnitediOS
 
-      - name: Build portable macOS library (CMake)
+      - name: Build portable macOS library & ccr-universe-server (CMake)
         run: |
           cmake -S . -B build_mac -DCMAKE_BUILD_TYPE=Release
           cmake --build build_mac --config Release
+          ./build_mac/ccr-universe-server --help
+          cp build_mac/ccr-universe-server dist/ccr-universe-server-macos
 
       - uses: actions/upload-artifact@v4
         with:
@@ -52,6 +56,12 @@ jobs:
         with:
           name: reunited-ios-framework
           path: dist/ReUnitediOS.framework/
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reunited-server-macos
+          path: dist/ccr-universe-server-macos
           if-no-files-found: error
 
   android:
@@ -72,12 +82,13 @@ jobs:
           mkdir -p dist
 
           "$BIN/aarch64-linux-android26-clang++" \
-            -std=c++20 -shared -O2 -fPIC \
+            -std=c++20 -shared -O2 -fPIC -DCCR_STANDALONE_MP \
             -Wl,-z,max-page-size=16384 \
             -Wl,-soname,libccr_android_rt.so \
             -Wl,--export-dynamic \
             -static-libstdc++ \
             src/android_rt/*.cpp \
+            src/multiplayer.cpp \
             -llog -landroid -ldl -lm -lc \
             -o dist/libccr_android_rt.so
 
@@ -95,6 +106,7 @@ jobs:
             echo "$out" | grep -E "LOAD|TEXTREL" || true
             python3 -c 'import re, sys; so, out = sys.argv[1], sys.argv[2]; assert "TEXTREL" not in out, f"TEXTREL in {so}"; aligns = [int(m.group(1), 16) for m in re.finditer(r"^\s*LOAD\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+[RWE ]+\s+(0x[0-9a-f]+)", out, re.M)]; assert aligns and all(a >= 0x4000 for a in aligns), f"Bad LOAD align in {so}: {[hex(a) for a in aligns]}"; print(f"{so}: {len(aligns)} LOAD, min {hex(min(aligns))}, 0 TEXTREL")' "$so" "$out"
           done
+          "$BIN/llvm-nm" -D --defined-only dist/libccr_android_rt.so | grep -q Java_com_unity3d_player_UnityPlayerActivity_nativeInitReUnited
 
       - uses: actions/upload-artifact@v4
         with:
@@ -105,7 +117,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    name: Windows tools ZIP & portable DLL
+    name: Windows tools ZIP, server & portable DLL
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -114,10 +126,14 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Build portable Windows library (CMake)
+      - name: Build portable Windows library & ccr-universe-server (CMake)
+        shell: pwsh
         run: |
           cmake -S . -B build_win -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build_win --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\build_win\Release\ccr-universe-server.exe --help
 
       - name: Package tools-only ReUnited-windows-x64.zip
         shell: pwsh
@@ -139,8 +155,14 @@ jobs:
           path: build/ReUnited-windows-x64.zip
           if-no-files-found: error
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reunited-server-windows
+          path: build_win/Release/ccr-universe-server.exe
+          if-no-files-found: error
+
   linux-checks:
-    name: Linux build & host checks
+    name: Linux build, server & host checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -149,10 +171,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Build portable Linux library (CMake)
+      - name: Build portable Linux library & ccr-universe-server (CMake)
         run: |
           cmake -S . -B build_linux -DCMAKE_BUILD_TYPE=Release
           cmake --build build_linux
+          ./build_linux/ccr-universe-server --help
 
       - name: Syntax-check shell scripts
         run: |
@@ -162,3 +185,9 @@ jobs:
         run: |
           python3 -m py_compile tools/*.py tests/*.py
           python3 tests/test_ci_host.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reunited-server-linux
+          path: build_linux/ccr-universe-server
+          if-no-files-found: error

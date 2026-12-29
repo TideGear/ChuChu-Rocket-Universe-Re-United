@@ -1,6 +1,7 @@
 // Native macOS (x86_64) companion dylib for ChuChu Rocket! Universe Re-United.
 // Redirects regional AWS latency probes to loopback and supports CCR_LAN runtime
 // override of the IL2CPP v24 global-metadata.dat gatekeeper literal via DYLD_INTERPOSE.
+#include <mach-o/dyld.h>
 #include <netdb.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -10,6 +11,8 @@
 
 #include <string>
 #include <string_view>
+
+#include "../multiplayer.h"
 
 #define DYLD_INTERPOSE(_replacement, _replacee)                                           \
   __attribute__((used)) static struct {                                                   \
@@ -110,10 +113,31 @@ void* hooked_mmap(void* addr, size_t len, int prot, int flags, int fd, off_t off
 DYLD_INTERPOSE(hooked_getaddrinfo, getaddrinfo)
 DYLD_INTERPOSE(hooked_mmap, mmap)
 
+std::string find_defs_path() {
+  uint32_t sz = 0;
+  _NSGetExecutablePath(nullptr, &sz);
+  std::string exe(sz, '\0');
+  if (_NSGetExecutablePath(exe.data(), &sz) != 0) return {};
+  exe.resize(strlen(exe.c_str()));
+  size_t s = exe.rfind('/');
+  if (s == std::string::npos) return {};
+  std::string macos_dir = exe.substr(0, s);
+  size_t p = macos_dir.rfind('/');
+  if (p == std::string::npos) return {};
+  return macos_dir.substr(0, p) + "/Resources/Data/StreamingAssets/Game Definitions/game_definitions.bytes";
+}
+
 __attribute__((constructor)) void reunited_mac_init() {
   std::string lan = resolve_lan_url();
+  if (lan.empty()) {
+    std::string defs = find_defs_path();
+    if (!defs.empty()) {
+      uint16_t port = mp_start_with_defs(defs.c_str(), 27890);
+      fprintf(stderr, "[ReUnitedMac] Embedded multiplayer server started on 127.0.0.1:%u\n", (unsigned)port);
+    }
+  }
   fprintf(stderr, "[ReUnitedMac] Loaded native macOS companion dylib (CCR_LAN=%s)\n",
-          lan.empty() ? "metadata default" : lan.c_str());
+          lan.empty() ? "embedded 127.0.0.1:27890" : lan.c_str());
 }
 
 }  // namespace

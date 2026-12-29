@@ -30,4 +30,4 @@ Choose **Multiplayer** in the game. Up to four players, each with their own inst
 
 After setup, run `work\venv\Scripts\python.exe tools/package.py`. Distribute only the allowlisted tools ZIP under `build/`. Keep original media, generated game code, extracted data, saves and the entire playable installation private. A tools-only release does not establish permission to distribute third-party material.
 
-See [multiplayer](docs/multiplayer.md) and the [platform roadmap](docs/roadmap.md).
+See [multiplayer](docs/multiplayer.md), [dedicated hosting](docs/hosting.md), and the [platform roadmap](docs/roadmap.md). Cross-platform LAN and dedicated `ccr-universe-server` play share the same Winsock2/POSIX server core (`src/multiplayer.cpp`) and canonical Mac `1.2.1` <-> iOS `1.3.0` rules tag across Windows, Linux, macOS, Android, and iOS.

@@ -1,14 +1,39 @@
 // Native iOS (ARM64) companion framework for ChuChu Rocket! Universe Re-United.
-// Keeps native iOS 1.3.0 Metal rendering, Unity 2020.3.12f1 player, and iOS touch controls intact.
+// Keeps native iOS 1.3.0 Metal rendering, Unity 2020.3.12f1 player, and iOS touch controls intact,
+// and starts the embedded Re-United LAN server on 127.0.0.1:27890 unless CCR_LAN overrides it.
+#include <mach-o/dyld.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+
+#include <string>
+
+#include "../multiplayer.h"
 
 namespace {
 
+std::string find_defs_path() {
+  uint32_t sz = 0;
+  _NSGetExecutablePath(nullptr, &sz);
+  std::string exe(sz, '\0');
+  if (_NSGetExecutablePath(exe.data(), &sz) != 0) return {};
+  exe.resize(strlen(exe.c_str()));
+  size_t s = exe.rfind('/');
+  if (s == std::string::npos) return {};
+  return exe.substr(0, s) + "/Data/Raw/Game Definitions/game_definitions.bytes";
+}
+
 __attribute__((constructor)) void reunited_ios_init() {
   const char* lan = getenv("CCR_LAN");
+  if (!lan || !*lan) {
+    std::string defs = find_defs_path();
+    if (!defs.empty()) {
+      uint16_t port = mp_start_with_defs(defs.c_str(), 27890);
+      fprintf(stderr, "[ReUnitediOS] Embedded multiplayer server started on 127.0.0.1:%u\n", (unsigned)port);
+    }
+  }
   fprintf(stderr, "[ReUnitediOS] Loaded native iOS companion framework (CCR_LAN=%s)\n",
-          (lan && *lan) ? lan : "metadata default");
+          (lan && *lan) ? lan : "embedded 127.0.0.1:27890");
 }
 
 }  // namespace

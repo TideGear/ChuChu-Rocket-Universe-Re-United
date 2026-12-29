@@ -7,6 +7,11 @@ import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Window;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 
 /**
  * Minimal Unity 2020.3.12f1 Activity hosting the relinked iOS 1.3.0 ARM64 libil2cpp.so.
@@ -17,12 +22,27 @@ public class UnityPlayerActivity extends Activity implements IUnityPlayerLifecyc
         System.loadLibrary("ccr_android_rt");
     }
 
+    private static native void nativeInitReUnited(String defsPath);
+
     protected UnityPlayer mUnityPlayer;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(savedInstanceState);
+        File defsFile = new File(getFilesDir(), "game_definitions.bytes");
+        if (!defsFile.isFile() || defsFile.length() == 0) {
+            try (InputStream in = getAssets().open("Game Definitions/game_definitions.bytes");
+                 OutputStream out = new FileOutputStream(defsFile)) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            } catch (IOException ignored) {
+            }
+        }
+        if (defsFile.isFile() && defsFile.length() > 0) {
+            nativeInitReUnited(defsFile.getAbsolutePath());
+        }
         mUnityPlayer = new UnityPlayer(this, this);
         setContentView(mUnityPlayer);
         mUnityPlayer.requestFocus();

@@ -153,7 +153,7 @@ def check_apk_and_assets():
         f"{len(required_stored_assets)} key assets ZIP_STORED"
     )
 
-    # 12. Converted assets audit (report, globalgamemanagers, 0 Metal shaders, 0 PVRTC textures)
+    # 12. Converted assets audit (report, globalgamemanagers, metadata, 0 Metal shaders, 0 PVRTC textures)
     assert CONV_REPORT.is_file(), f"Missing conversion report: {CONV_REPORT}"
     crep = json.loads(CONV_REPORT.read_text(encoding="utf-8"))
     assert crep["files_failed"] == 0, crep
@@ -161,6 +161,18 @@ def check_apk_and_assets():
     assert crep["shaders_converted"] == 308, crep
     assert crep["pvrtc_converted"] == 99, crep
     assert crep["replaced_unity_default_resources"] is True, crep
+    import macho_patch
+    meta_p = ASSETS_DIR / "bin/Data/Managed/Metadata/global-metadata.dat"
+    mb = meta_p.read_bytes()
+    magic, ver, lit_off, lit_sz, str_off, str_sz = struct.unpack_from("<6I", mb, 0)
+    assert magic == macho_patch.METADATA_MAGIC and ver == 27, (hex(magic), ver)
+    lits = [
+        mb[str_off + so : str_off + so + ln]
+        for ln, so in (struct.unpack_from("<2I", mb, pos) for pos in range(lit_off, lit_off + lit_sz, 8))
+        if so + ln <= str_sz
+    ]
+    assert b"http://127.0.0.1:27890" in lits, "Android global-metadata.dat missing plain-HTTP loopback gatekeeper"
+    assert macho_patch.GATEKEEPER_URL not in lits, "Android global-metadata.dat still contains HTTPS gatekeeper"
 
     ggm_env = UnityPy.load(str(ASSETS_DIR / "bin/Data/globalgamemanagers"))
     ggm_sfs = list(convert_ios_android._iter_serialized(ggm_env.file))
@@ -252,16 +264,17 @@ def main():
     # 2. Relink iOS UnityFramework -> libil2cpp.so
     print(run([PY, ROOT / "tools/recomp_ios_android.py", UF_PATH, LIBIL2CPP, REPORT]).strip())
 
-    # 3. Compile libccr_android_rt.so
+    # 3. Compile libccr_android_rt.so (includes embedded cross-platform multiplayer server)
     rt_srcs = [
         ROOT / "src/android_rt/rt_main.cpp",
         ROOT / "src/android_rt/rt_cxx.cpp",
         ROOT / "src/android_rt/rt_darwin.cpp",
         ROOT / "src/android_rt/rt_plugins.cpp",
         ROOT / "src/android_rt/rt_net.cpp",
+        ROOT / "src/multiplayer.cpp",
     ]
     run([
-        CLANGXX, "-std=c++20", "-shared", "-O2", "-fPIC",
+        CLANGXX, "-std=c++20", "-shared", "-O2", "-fPIC", "-DCCR_STANDALONE_MP",
         "-Wl,-z,max-page-size=16384",
         "-Wl,-soname,libccr_android_rt.so",
         "-Wl,--export-dynamic",
@@ -299,7 +312,8 @@ def main():
     assert glob_imports, "No GLOB_DAT relocations found!"
     missing_rt = [s for s in glob_imports if s not in rt_exports]
     assert not missing_rt, f"Missing runtime exports in libccr_android_rt.so: {missing_rt}"
-    print(f"GLOB_DAT imports OK: {len(glob_imports)}/{len(glob_imports)} exported by libccr_android_rt.so")
+    assert "Java_com_unity3d_player_UnityPlayerActivity_nativeInitReUnited" in rt_exports, "Missing JNI multiplayer init export"
+    print(f"GLOB_DAT imports & JNI OK: {len(glob_imports)}/{len(glob_imports)} exported by libccr_android_rt.so")
 
     # 7. Reachable non-plugin Mach-O stubs coverage
     report = json.loads(REPORT.read_text(encoding="utf-8"))

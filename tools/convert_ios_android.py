@@ -16,12 +16,14 @@ import traceback
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import macho_patch
 import msl2glsl
 
 ANDROID_PLATFORM = 13  # UnityEditor.BuildTarget.Android
 GLES3_API = 11         # UnityEngine.Rendering.GraphicsDeviceType.OpenGLES3
 PVRTC_FORMATS = (32, 33)  # PVRTC_RGB4, PVRTC_RGBA4
 RGBA32_FORMAT = 4
+DEFAULT_LAN_HOST = "http://127.0.0.1:27890"
 
 
 def _iter_serialized(f):
@@ -130,7 +132,14 @@ def _is_unity_data_file(p: Path) -> bool:
     )
 
 
-def convert_all(ios_data: Path, out_assets: Path, android_builtin: Path, report_path: Path | None = None, workers: int = 8) -> dict:
+def convert_all(
+    ios_data: Path,
+    out_assets: Path,
+    android_builtin: Path,
+    report_path: Path | None = None,
+    workers: int = 8,
+    lan_host: str = DEFAULT_LAN_HOST,
+) -> dict:
     t0 = time.time()
     jobs = []
     copied = 0
@@ -185,6 +194,11 @@ def convert_all(ios_data: Path, out_assets: Path, android_builtin: Path, report_
                 for n in notes:
                     all_notes.setdefault(n, []).append(os.path.basename(src))
 
+    meta_out = out_assets / "bin/Data/Managed/Metadata/global-metadata.dat"
+    meta_patch = None
+    if meta_out.is_file():
+        meta_patch = macho_patch.patch_metadata_gatekeeper(meta_out, lan_host)
+
     dt = time.time() - t0
     report = {
         "ios_data": str(ios_data),
@@ -195,6 +209,8 @@ def convert_all(ios_data: Path, out_assets: Path, android_builtin: Path, report_
         "shaders_converted": total_sh,
         "pvrtc_converted": total_pvrtc,
         "replaced_unity_default_resources": replaced_builtin,
+        "lan_host": lan_host,
+        "metadata_patch": meta_patch,
         "notes_count": {k: len(v) for k, v in sorted(all_notes.items())},
         "elapsed_sec": round(dt, 1),
     }
@@ -222,8 +238,9 @@ def main() -> int:
     )
     parser.add_argument("--report", type=Path, default=None)
     parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument("--lan-host", default=DEFAULT_LAN_HOST)
     args = parser.parse_args()
-    convert_all(args.ios_data, args.out_assets, args.android_builtin, args.report, args.workers)
+    convert_all(args.ios_data, args.out_assets, args.android_builtin, args.report, args.workers, args.lan_host)
     return 0
 
 

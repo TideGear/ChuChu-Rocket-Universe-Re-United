@@ -291,10 +291,23 @@ class Multiplayer(unittest.TestCase):
         other = ROOT / "work/t/other.bytes"
         other.parent.mkdir(parents=True, exist_ok=True)
         fields = Reader(DATA.read_bytes()).message("Definitions")
-        other.write_bytes(encode("Definitions", *fields[:3], []))
+        rules = list(fields[2])
+        rules[2] = rules[2] + 10  # mutate actual round duration so canonical gameplay tag differs
+        other.write_bytes(encode("Definitions", fields[0], fields[1], rules, fields[3]))
         self.addCleanup(other.unlink)
         host = self.pc().create()
         self.assertIsNone(self.pc(CCR_DEFS=str(other)).join(host.code))
+
+    def test_cross_edition_mac_ios(self):
+        ios_defs = ROOT / "work/ipa/Payload/ChuChu.app/Data/Raw/Game Definitions/game_definitions.bytes"
+        if not ios_defs.is_file():
+            self.skipTest("iOS game_definitions.bytes not extracted")
+        host_pc = self.pc()
+        guest_pc = self.pc(CCR_DEFS=str(ios_defs))
+        host = host_pc.create()
+        guest = guest_pc.join(host.code)
+        self.assertIsNotNone(guest, f"iOS 1.3.0 guest refused by Mac 1.2.1 host: host={host_pc.log} guest={guest_pc.log}")
+        self.play(host, guest)
 
     def test_online(self):
         router = Router()

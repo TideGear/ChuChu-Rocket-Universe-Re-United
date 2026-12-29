@@ -24,6 +24,7 @@ RT_SOURCES = [
     ROOT / "src/android_rt/rt_darwin.cpp",
     ROOT / "src/android_rt/rt_plugins.cpp",
     ROOT / "src/android_rt/rt_net.cpp",
+    ROOT / "src/multiplayer.cpp",
 ]
 
 
@@ -93,7 +94,7 @@ def build_runtime(clang: Path, out_so: Path) -> None:
     subprocess.run(
         [
             str(clang),
-            "-std=c++20", "-shared", "-O2", "-fPIC",
+            "-std=c++20", "-shared", "-O2", "-fPIC", "-DCCR_STANDALONE_MP",
             "-Wl,-z,max-page-size=16384",
             "-Wl,-soname,libccr_android_rt.so",
             "-Wl,--export-dynamic",
@@ -106,7 +107,12 @@ def build_runtime(clang: Path, out_so: Path) -> None:
     )
 
 
-def build_apk(source: Path, out_apk: Path | None = None, force_assets: bool = False) -> Path:
+def build_apk(
+    source: Path,
+    out_apk: Path | None = None,
+    force_assets: bool = False,
+    lan_host: str = "http://127.0.0.1:27890",
+) -> Path:
     work_dir = ROOT / "work"
     out_dir = work_dir / "android_relink"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -147,7 +153,7 @@ def build_apk(source: Path, out_apk: Path | None = None, force_assets: bool = Fa
     if force_assets or not conv_report.is_file() or not (assets_dir / "bin/Data/globalgamemanagers").is_file():
         if assets_dir.exists():
             shutil.rmtree(assets_dir)
-        convert_ios_android.convert_all(ios_data, assets_dir, android_builtin, conv_report)
+        convert_ios_android.convert_all(ios_data, assets_dir, android_builtin, conv_report, lan_host=lan_host)
     else:
         print(f"   Reusing converted assets at {assets_dir} (pass --force-assets to rebuild)")
 
@@ -245,8 +251,9 @@ def main() -> int:
     parser.add_argument("source", type=Path, help="Path to iOS 1.3.0 .ipa or extracted .app directory")
     parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--force-assets", action="store_true")
+    parser.add_argument("--lan-host", default="http://127.0.0.1:27890")
     args = parser.parse_args()
-    build_apk(args.source, args.out, args.force_assets)
+    build_apk(args.source, args.out, args.force_assets, args.lan_host)
     return 0
 
 

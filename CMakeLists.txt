@@ -25,3 +25,19 @@ elseif(ANDROID)
     target_link_options(ccrboard PRIVATE "-Wl,-z,max-page-size=16384")
     set_target_properties(ccrboard PROPERTIES CXX_VISIBILITY_PRESET hidden)
 endif()
+
+if(NOT ANDROID)
+    add_executable(ccr-universe-server
+        src/server_main.cpp
+        src/multiplayer.cpp
+    )
+    target_include_directories(ccr-universe-server PRIVATE src)
+    target_compile_definitions(ccr-universe-server PRIVATE CCR_STANDALONE_MP)
+    if(WIN32)
+        target_compile_definitions(ccr-universe-server PRIVATE NOMINMAX)
+        target_link_libraries(ccr-universe-server PRIVATE ws2_32 bcrypt)
+    else()
+        find_package(Threads REQUIRED)
+        target_link_libraries(ccr-universe-server PRIVATE Threads::Threads)
+    endif()
+endif()

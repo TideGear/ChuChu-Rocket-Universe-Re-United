@@ -18,9 +18,10 @@ mkdir -p "${FW_DIR}"
 cp "${SCRIPT_DIR}/Info.plist" "${FW_DIR}/Info.plist"
 
 xcrun --sdk iphoneos clang++ -arch arm64 -miphoneos-version-min=13.0 \
-  -std=c++20 -O2 -dynamiclib \
+  -std=c++20 -O2 -dynamiclib -DCCR_STANDALONE_MP \
   -install_name "@rpath/ReUnitediOS.framework/ReUnitediOS" \
   "${SCRIPT_DIR}/reunited_ios.cpp" \
+  "${SCRIPT_DIR}/../multiplayer.cpp" \
   -o "${FW_DIR}/ReUnitediOS"
 
 echo "Installed ReUnitediOS.framework into ${FW_DIR}"

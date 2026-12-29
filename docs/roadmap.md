@@ -43,10 +43,12 @@ From the tested iOS 1.3.0 `.ipa` or `.app`:
 
 `.github/workflows/ci.yml` compiles all zero-game-file Re-United companion runtimes and tools across hosted GitHub runners (no game files, assets, `.dmg`, or `.ipa` are ever committed or uploaded):
 
-- **`apple` (`macos-latest`):** compiles `libReUnitedMac.dylib` (`x86_64`), `ReUnitediOS.framework` (`arm64` `iphoneos` via Xcode), and macOS portable `libccrboard.dylib`. Uploads `reunited-macos-dylib` and `reunited-ios-framework`.
-- **`android` (`ubuntu-latest`):** compiles 16 KB-aligned `libccr_android_rt.so` and `libccrboard.so` (ARM64 API 26) and checks `LOAD` alignment + zero `TEXTREL`. Uploads `reunited-android-arm64-rt`.
-- **`windows` (`windows-latest`):** builds portable `ccrboard.dll`, packages tools-only `ReUnited-windows-x64.zip` (`tools/package.py`), runs `py_compile`, and runs `tests/test_ci_host.py`. Uploads `reunited-windows-tools`.
-- **`linux-checks` (`ubuntu-latest`):** builds Linux `libccrboard.so`, runs `bash -n` on shell scripts, `py_compile`, and `tests/test_ci_host.py`.
+- **`apple` (`macos-latest`):** compiles `libReUnitedMac.dylib` (`x86_64`, with embedded `src/multiplayer.cpp`), `ReUnitediOS.framework` (`arm64` `iphoneos`, with embedded `src/multiplayer.cpp`), portable macOS `libccrboard.dylib`, and standalone `ccr-universe-server`. Uploads `reunited-macos-dylib`, `reunited-ios-framework`, and `reunited-server-macos`.
+- **`android` (`ubuntu-latest`):** compiles 16 KB-aligned `libccr_android_rt.so` (with embedded `src/multiplayer.cpp` + JNI `nativeInitReUnited`) and `libccrboard.so` (ARM64 API 26), checking `LOAD` alignment, zero `TEXTREL`, and JNI export. Uploads `reunited-android-arm64-rt`.
+- **`windows` (`windows-latest`):** builds portable `ccrboard.dll` and standalone `ccr-universe-server.exe`, packages tools-only `ReUnited-windows-x64.zip` (`tools/package.py`), runs `py_compile`, and runs `tests/test_ci_host.py`. Uploads `reunited-windows-tools` and `reunited-server-windows`.
+- **`linux-checks` (`ubuntu-latest`):** builds Linux `libccrboard.so` and standalone `ccr-universe-server`, runs `bash -n` on shell scripts, `py_compile`, and `tests/test_ci_host.py`. Uploads `reunited-server-linux`.
+
+See [docs/hosting.md](hosting.md) for cross-platform LAN hosting, standalone `ccr-universe-server` (Windows/Linux/macOS, solves CGNAT and host disconnects), UPnP + NAT-PMP, canonical Mac `1.2.1` <-> iOS `1.3.0` rules tags, and `BattleScores` desync logging.
 
 Using downloaded CI artifacts locally (no Mac or compiler required for packaging):
 
