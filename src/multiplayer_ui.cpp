@@ -64,6 +64,7 @@ void on_click(Obj button, SV void (*fn)(Obj, void*)) {
   static auto mk = api<SV Obj (*)(void*)>("_il2cpp_object_new"); static void* action = find_il2cpp_class("UnityEngine.Events", "UnityAction");
   Obj page = g_lobby.get(); void* m = method(class_of(page), "Action_ShareLobby", 0); void* ev = class_of(call(button, "get_OnClick")); Obj e = mk(ev), a = mk(action); invoke(ev, e, ".ctor", {}); invoke(action, a, ".ctor", {page, &m}); *(void**)(a + 0x10) = (void*)fn;
   call(e, "AddListener", {a}); call(button, "set_OnClick", {e});
+  u8 yes = 1; call(button, "set_Interactable", {&yes});
 }
 Obj button_in(Obj t) { return component(go_of(t), "Hardlight.UI", "HLButton"); }
 void link(Obj a, int dir, Obj b) { if (!a || !b) return; ((Obj*)(a + 0x30))[dir] = b; }  // HLNavigation: up, down, left, right
@@ -108,7 +109,8 @@ void draw_pill(Obj pill, bool is_on) {                       // the original has
   }
 }
 void decorate(Obj page) {
-  Obj root = tr_of(go_of(page)); if (alive(g_paste.get())) return;
+  Obj root = tr_of(go_of(page));
+  if (alive(g_server_btn.get())) { g_join_dirty = true; g_server_dirty = true; return; }
   Obj mode = must(root, "[Container] Mode Toggle");
   // Join: LAN | ONLINE toggle above Lobby Input, with Online Invite Box + PASTE replacing the 4-letter boxes in ONLINE mode.
   Obj panel = must(root, "[Container] [Perspective] Join/Create game"), lobby_input = panel ? must(panel, "[Container] [4. scriptAnim] Lobby Input") : nullptr;

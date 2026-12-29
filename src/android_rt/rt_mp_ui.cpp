@@ -402,6 +402,8 @@ void on_click(Obj button, void (*fn)(Obj, void*)) {
   *reinterpret_cast<void**>(a + 0x10) = reinterpret_cast<void*>(fn);
   call(e, "AddListener", {a});
   call(button, "set_OnClick", {e});
+  uint8_t yes = 1;
+  call(button, "set_Interactable", {&yes});
 }
 
 void clicked_join_pill(Obj, void*) {
