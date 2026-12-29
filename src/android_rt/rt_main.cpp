@@ -2,11 +2,13 @@
 
 #include <android/log.h>
 #include <dlfcn.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 
 #include <string>
 #include <unordered_map>
@@ -231,9 +233,13 @@ void ccr_op_delete(void* p) {
 
 // Intercept il2cpp lifecycle calls so we can inject local GameCenter/platform icalls cleanly.
 static void (*g_unity_add_icall)(const char*, void*) = nullptr;
+static pthread_t g_unity_main_tid{};
+static bool g_have_main_tid = false;
 
 __attribute__((visibility("default")))
 int ccr_il2cpp_init(const char* domain_name) {
+  g_unity_main_tid = pthread_self();
+  g_have_main_tid = true;
   rt_log("il2cpp_init(%s)", domain_name ? domain_name : "(null)");
   using Fn = int (*)(const char*);
   auto orig = reinterpret_cast<Fn>(g_img_base + g_hdr->orig_il2cpp_init);
@@ -330,7 +336,18 @@ void* ccr_il2cpp_runtime_invoke(const void* method, void* obj, void** params, vo
   }
   static auto orig = reinterpret_cast<void* (*)(const void*, void*, void**, void**)>(
       rt_img_export("_il2cpp_runtime_invoke"));
-  return orig ? orig(method, obj, params, exc) : nullptr;
+  void* res = orig ? orig(method, obj, params, exc) : nullptr;
+  if (g_have_main_tid && (!exc || *exc == nullptr) && pthread_equal(pthread_self(), g_unity_main_tid)) {
+    static uint64_t s_last_ms = 0;
+    struct timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t now_ms = static_cast<uint64_t>(ts.tv_sec) * 1000ULL + static_cast<uint64_t>(ts.tv_nsec) / 1000000ULL;
+    if (now_ms - s_last_ms >= 100ULL) {
+      s_last_ms = now_ms;
+      rt_mp_ui_tick();
+    }
+  }
+  return res;
 }
 
 __attribute__((visibility("default")))

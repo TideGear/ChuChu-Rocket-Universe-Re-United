@@ -2314,6 +2314,9 @@ std::string mp_accept(const std::string& text) {
       if (text.substr(e - 4, 4) == t) plain = t;
       continue;
     }
+    if (t.size() == 28 && t.find('-') == string::npos) {
+      t = t.substr(0, 4) + "-" + t.substr(4, 6) + "-" + t.substr(10, 6) + "-" + t.substr(16, 6) + "-" + t.substr(22, 6);
+    }
     if (t.size() != 32) continue;
     string d(15, 0);
     bool ok = true;

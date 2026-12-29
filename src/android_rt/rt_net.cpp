@@ -40,9 +40,134 @@ int rt_net_connect(int fd, const void* linux_addr, uint32_t addrlen) {
   return connect(fd, static_cast<const struct sockaddr*>(linux_addr), addrlen);
 }
 
+static JavaVM* g_jvm = nullptr;
+static jclass g_act_cls = nullptr;
+
+static JNIEnv* acquire_env(bool* did_attach) {
+  *did_attach = false;
+  if (!g_jvm || !g_act_cls) return nullptr;
+  JNIEnv* env = nullptr;
+  if (g_jvm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_OK) {
+    return env;
+  }
+  if (g_jvm->AttachCurrentThread(&env, nullptr) == JNI_OK) {
+    *did_attach = true;
+    return env;
+  }
+  return nullptr;
+}
+
+bool rt_android_clipboard_get(char* out, size_t out_sz) {
+  if (!out || out_sz == 0) return false;
+  out[0] = '\0';
+  bool attached = false;
+  JNIEnv* env = acquire_env(&attached);
+  if (!env) return false;
+  jmethodID mid = env->GetStaticMethodID(g_act_cls, "getClipboardText", "()Ljava/lang/String;");
+  bool ok = false;
+  if (mid) {
+    jstring js = static_cast<jstring>(env->CallStaticObjectMethod(g_act_cls, mid));
+    if (env->ExceptionCheck()) {
+      env->ExceptionClear();
+    } else if (js) {
+      const char* utf = env->GetStringUTFChars(js, nullptr);
+      if (utf) {
+        size_t n = strlen(utf);
+        if (n >= out_sz) n = out_sz - 1;
+        memcpy(out, utf, n);
+        out[n] = '\0';
+        env->ReleaseStringUTFChars(js, utf);
+        ok = true;
+      }
+      env->DeleteLocalRef(js);
+    }
+  }
+  if (attached) g_jvm->DetachCurrentThread();
+  return ok;
+}
+
+bool rt_android_clipboard_set(const char* text, const char* toast) {
+  bool attached = false;
+  JNIEnv* env = acquire_env(&attached);
+  if (!env) return false;
+  jmethodID mid = env->GetStaticMethodID(g_act_cls, "setClipboardText", "(Ljava/lang/String;Ljava/lang/String;)Z");
+  jboolean ok = JNI_FALSE;
+  if (mid) {
+    jstring jt = env->NewStringUTF(text ? text : "");
+    jstring jm = toast ? env->NewStringUTF(toast) : nullptr;
+    ok = env->CallStaticBooleanMethod(g_act_cls, mid, jt, jm);
+    if (env->ExceptionCheck()) {
+      env->ExceptionClear();
+      ok = JNI_FALSE;
+    }
+    if (jt) env->DeleteLocalRef(jt);
+    if (jm) env->DeleteLocalRef(jm);
+  }
+  if (attached) g_jvm->DetachCurrentThread();
+  return ok == JNI_TRUE;
+}
+
+void rt_android_toast(const char* msg) {
+  if (!msg || !*msg) return;
+  bool attached = false;
+  JNIEnv* env = acquire_env(&attached);
+  if (!env) return;
+  jmethodID mid = env->GetStaticMethodID(g_act_cls, "showToast", "(Ljava/lang/String;)V");
+  if (mid) {
+    jstring jm = env->NewStringUTF(msg);
+    env->CallStaticVoidMethod(g_act_cls, mid, jm);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (jm) env->DeleteLocalRef(jm);
+  }
+  if (attached) g_jvm->DetachCurrentThread();
+}
+
+void rt_android_share_text(const char* text, const char* toast) {
+  bool attached = false;
+  JNIEnv* env = acquire_env(&attached);
+  if (!env) return;
+  jmethodID mid = env->GetStaticMethodID(g_act_cls, "shareText", "(Ljava/lang/String;Ljava/lang/String;)V");
+  if (mid) {
+    jstring jt = env->NewStringUTF(text ? text : "");
+    jstring jm = toast ? env->NewStringUTF(toast) : nullptr;
+    env->CallStaticVoidMethod(g_act_cls, mid, jt, jm);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (jt) env->DeleteLocalRef(jt);
+    if (jm) env->DeleteLocalRef(jm);
+  }
+  if (attached) g_jvm->DetachCurrentThread();
+}
+
+void rt_android_prompt_invite(const char* current_text) {
+  bool attached = false;
+  JNIEnv* env = acquire_env(&attached);
+  if (!env) return;
+  jmethodID mid = env->GetStaticMethodID(g_act_cls, "promptOnlineInvite", "(Ljava/lang/String;)V");
+  if (mid) {
+    jstring jt = env->NewStringUTF(current_text ? current_text : "");
+    env->CallStaticVoidMethod(g_act_cls, mid, jt);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (jt) env->DeleteLocalRef(jt);
+  }
+  if (attached) g_jvm->DetachCurrentThread();
+}
+
+extern "C" __attribute__((visibility("default"))) JNIEXPORT void JNICALL
+Java_com_unity3d_player_UnityPlayerActivity_nativeSubmitOnlineInvite(
+    JNIEnv* env, jclass, jstring text) {
+  if (!text) return;
+  const char* utf = env->GetStringUTFChars(text, nullptr);
+  if (utf) {
+    rt_mp_ui_submit_invite(utf);
+    env->ReleaseStringUTFChars(text, utf);
+  }
+}
+
 extern "C" __attribute__((visibility("default"))) JNIEXPORT void JNICALL
 Java_com_unity3d_player_UnityPlayerActivity_nativeInitReUnited(
-    JNIEnv* env, jclass, jstring defs_path, jstring save_dir, jstring streaming_dir) {
+    JNIEnv* env, jclass cls, jstring defs_path, jstring save_dir, jstring streaming_dir) {
+  if (!g_jvm) env->GetJavaVM(&g_jvm);
+  if (!g_act_cls && cls) g_act_cls = static_cast<jclass>(env->NewGlobalRef(cls));
   if (save_dir) {
     const char* sutf = env->GetStringUTFChars(save_dir, nullptr);
     if (sutf && *sutf) rt_plugins_set_save_dir(sutf);

@@ -24,6 +24,7 @@ RT_SOURCES = [
     ROOT / "src/android_rt/rt_darwin.cpp",
     ROOT / "src/android_rt/rt_plugins.cpp",
     ROOT / "src/android_rt/rt_net.cpp",
+    ROOT / "src/android_rt/rt_mp_ui.cpp",
     ROOT / "src/multiplayer.cpp",
 ]
 

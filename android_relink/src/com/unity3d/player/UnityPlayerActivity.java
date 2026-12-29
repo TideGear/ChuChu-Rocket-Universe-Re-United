@@ -1,21 +1,32 @@
 package com.unity3d.player;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Bundle;
+import android.text.InputFilter;
+import android.text.InputType;
 import android.util.Log;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Window;
+import android.widget.EditText;
+import android.widget.Toast;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.Enumeration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -29,6 +40,132 @@ public class UnityPlayerActivity extends Activity implements IUnityPlayerLifecyc
     }
 
     private static native void nativeInitReUnited(String defsPath, String saveDir, String streamingDir);
+    private static native void nativeSubmitOnlineInvite(String text);
+
+    private static volatile UnityPlayerActivity sInstance;
+
+    public static String getClipboardText() {
+        final UnityPlayerActivity act = sInstance;
+        if (act == null) return "";
+        final AtomicReference<String> out = new AtomicReference<>("");
+        final CountDownLatch latch = new CountDownLatch(1);
+        act.runOnUiThread(() -> {
+            try {
+                ClipboardManager cm = (ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null && cm.hasPrimaryClip()) {
+                    ClipData clip = cm.getPrimaryClip();
+                    if (clip != null && clip.getItemCount() > 0) {
+                        CharSequence cs = clip.getItemAt(0).coerceToText(act);
+                        if (cs != null) out.set(cs.toString());
+                    }
+                }
+            } catch (Throwable t) {
+                Log.w("CcrReUnited", "getClipboardText failed: " + t);
+            } finally {
+                latch.countDown();
+            }
+        });
+        try {
+            latch.await(1, TimeUnit.SECONDS);
+        } catch (InterruptedException ignored) {
+        }
+        String r = out.get();
+        return r != null ? r : "";
+    }
+
+    public static boolean setClipboardText(final String text, final String toastMsg) {
+        final UnityPlayerActivity act = sInstance;
+        if (act == null) return false;
+        final String safe = text != null ? text : "";
+        act.runOnUiThread(() -> {
+            try {
+                ClipboardManager cm = (ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("ChuChu Invite", safe));
+                }
+                if (toastMsg != null && !toastMsg.isEmpty()) {
+                    Toast.makeText(act, toastMsg, Toast.LENGTH_SHORT).show();
+                }
+            } catch (Throwable t) {
+                Log.w("CcrReUnited", "setClipboardText failed: " + t);
+            }
+        });
+        return true;
+    }
+
+    public static void showToast(final String msg) {
+        final UnityPlayerActivity act = sInstance;
+        if (act == null || msg == null || msg.isEmpty()) return;
+        act.runOnUiThread(() -> {
+            try {
+                Toast.makeText(act, msg, Toast.LENGTH_SHORT).show();
+            } catch (Throwable t) {
+                Log.w("CcrReUnited", "showToast failed: " + t);
+            }
+        });
+    }
+
+    public static void shareText(final String text, final String toastMsg) {
+        final UnityPlayerActivity act = sInstance;
+        if (act == null) return;
+        final String safe = text != null ? text : "";
+        setClipboardText(safe, toastMsg);
+        act.runOnUiThread(() -> {
+            try {
+                Intent sendIntent = new Intent(Intent.ACTION_SEND);
+                sendIntent.setType("text/plain");
+                sendIntent.putExtra(Intent.EXTRA_TEXT, safe);
+                Intent chooser = Intent.createChooser(sendIntent, "Share Online Invite");
+                act.startActivity(chooser);
+            } catch (Throwable t) {
+                Log.w("CcrReUnited", "shareText failed: " + t);
+            }
+        });
+    }
+
+    public static void promptOnlineInvite(final String currentText) {
+        final UnityPlayerActivity act = sInstance;
+        if (act == null) return;
+        final String initial = currentText != null ? currentText : "";
+        act.runOnUiThread(() -> {
+            try {
+                final EditText input = new EditText(act);
+                input.setSingleLine(true);
+                input.setHint("ABCD-XXXXXX-XXXXXX-XXXXXX-XXXXXX");
+                input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+                input.setFilters(new InputFilter[] { new InputFilter.AllCaps(), new InputFilter.LengthFilter(64) });
+                input.setText(initial);
+                input.setSelection(input.getText().length());
+
+                final AlertDialog dialog = new AlertDialog.Builder(act)
+                        .setTitle("Enter Online Invite")
+                        .setMessage("Type or paste your friend's Online Invite (dashes optional).")
+                        .setView(input)
+                        .setPositiveButton("Join", (d, w) -> nativeSubmitOnlineInvite(input.getText().toString()))
+                        .setNeutralButton("Paste", null)
+                        .setNegativeButton("Cancel", null)
+                        .create();
+                dialog.setOnShowListener(d -> {
+                    dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+                        ClipboardManager cm = (ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
+                        if (cm != null && cm.hasPrimaryClip()) {
+                            ClipData clip = cm.getPrimaryClip();
+                            if (clip != null && clip.getItemCount() > 0) {
+                                CharSequence cs = clip.getItemAt(0).coerceToText(act);
+                                if (cs != null) {
+                                    input.setText(cs.toString().trim());
+                                    input.setSelection(input.getText().length());
+                                }
+                            }
+                        }
+                    });
+                });
+                dialog.show();
+            } catch (Throwable t) {
+                Log.w("CcrReUnited", "promptOnlineInvite failed: " + t);
+            }
+        });
+    }
 
     protected UnityPlayer mUnityPlayer;
 
@@ -122,6 +259,7 @@ public class UnityPlayerActivity extends Activity implements IUnityPlayerLifecyc
     protected void onCreate(Bundle savedInstanceState) {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(savedInstanceState);
+        sInstance = this;
         File saDir = new File(getFilesDir(), "sa");
         extractStreamingAssets(saDir);
         File defsFile = new File(saDir, "Game Definitions/game_definitions.bytes");
@@ -151,6 +289,7 @@ public class UnityPlayerActivity extends Activity implements IUnityPlayerLifecyc
 
     @Override
     protected void onDestroy() {
+        if (sInstance == this) sInstance = null;
         if (mUnityPlayer != null) mUnityPlayer.destroy();
         super.onDestroy();
     }

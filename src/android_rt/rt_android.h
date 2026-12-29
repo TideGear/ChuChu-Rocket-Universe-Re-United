@@ -62,3 +62,14 @@ void rt_il2cpp_string_to_utf8(const void* str_obj, char* out, size_t out_sz);
 // Networking interception hooks (implemented in rt_net.cpp, called from rt_darwin.cpp)
 int rt_net_getaddrinfo(const char* node, const char* service, const void* hints, void** res);
 int rt_net_connect(int fd, const void* darwin_addr, uint32_t addrlen);
+
+// Android clipboard/toast/share JNI bridge (implemented in rt_net.cpp)
+bool rt_android_clipboard_get(char* out, size_t out_sz);
+bool rt_android_clipboard_set(const char* text, const char* toast);
+void rt_android_toast(const char* msg);
+void rt_android_share_text(const char* text, const char* toast);
+void rt_android_prompt_invite(const char* current_text);
+
+// In-game LAN / ONLINE multiplayer UI (implemented in rt_mp_ui.cpp)
+void rt_mp_ui_tick();
+void rt_mp_ui_submit_invite(const char* text);
