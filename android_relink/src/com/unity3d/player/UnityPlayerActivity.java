@@ -41,6 +41,7 @@ public class UnityPlayerActivity extends Activity implements IUnityPlayerLifecyc
 
     private static native void nativeInitReUnited(String defsPath, String saveDir, String streamingDir);
     private static native void nativeSubmitOnlineInvite(String text);
+    private static native void nativeSetDedicatedServer(String addr);
 
     private static volatile UnityPlayerActivity sInstance;
 
@@ -163,6 +164,34 @@ public class UnityPlayerActivity extends Activity implements IUnityPlayerLifecyc
                 dialog.show();
             } catch (Throwable t) {
                 Log.w("CcrReUnited", "promptOnlineInvite failed: " + t);
+            }
+        });
+    }
+
+    public static void promptDedicatedServer(final String currentServer) {
+        final UnityPlayerActivity act = sInstance;
+        if (act == null) return;
+        final String initial = currentServer != null ? currentServer : "";
+        act.runOnUiThread(() -> {
+            try {
+                final EditText input = new EditText(act);
+                input.setSingleLine(true);
+                input.setHint("play.example.com:27890");
+                input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+                input.setFilters(new InputFilter[] { new InputFilter.LengthFilter(200) });
+                input.setText(initial);
+                input.setSelection(input.getText().length());
+
+                new AlertDialog.Builder(act)
+                        .setTitle("Dedicated Server")
+                        .setMessage("Enter server IP or hostname (default port 27890). Tap Use Local for LAN / P2P Online.")
+                        .setView(input)
+                        .setPositiveButton("Save", (d, w) -> nativeSetDedicatedServer(input.getText().toString()))
+                        .setNeutralButton("Use Local", (d, w) -> nativeSetDedicatedServer(""))
+                        .setNegativeButton("Cancel", null)
+                        .show();
+            } catch (Throwable t) {
+                Log.w("CcrReUnited", "promptDedicatedServer failed: " + t);
             }
         });
     }

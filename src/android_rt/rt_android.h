@@ -69,7 +69,9 @@ bool rt_android_clipboard_set(const char* text, const char* toast);
 void rt_android_toast(const char* msg);
 void rt_android_share_text(const char* text, const char* toast);
 void rt_android_prompt_invite(const char* current_text);
+void rt_android_prompt_server(const char* current_server);
 
 // In-game LAN / ONLINE multiplayer UI (implemented in rt_mp_ui.cpp)
 void rt_mp_ui_tick();
 void rt_mp_ui_submit_invite(const char* text);
+void rt_mp_ui_set_server(const char* addr);

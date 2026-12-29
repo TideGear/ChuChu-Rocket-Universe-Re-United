@@ -27,6 +27,9 @@ MpOnline mp_state();                                                        // M
 std::string mp_invite(const std::string& code);                             // invitation token for this lobby, or "" if no public address
 std::string mp_accept(const std::string& text);                             // parse an invitation or plain 4-letter code; returns lobby code or ""
 bool mp_take_host_left();                                                   // true once when an active remote host drops unexpectedly
+void mp_set_save_dir(const std::string& dir);                               // set save dir & auto-load multiplayer_server.txt
+bool mp_set_server(const std::string& addr);                                // set dedicated server host[:port] ("" = local LAN/P2P) & persist
+std::string mp_get_server();                                                // current dedicated server host:port, or "" for local
 
 int mp_run_dedicated(const MpServerConfig& cfg);                            // run standalone HTTP + WebSocket server until stopped
 void mp_stop_dedicated();                                                   // signal-safe stop request for mp_run_dedicated()

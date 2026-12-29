@@ -345,7 +345,7 @@ bool flag(Obj page, uint32_t field) {
 }
 
 Held g_lobby;
-Held g_join_pill, g_join_digits, g_join_btn, g_join_online_box, g_paste_btn, g_join_info;
+Held g_join_pill, g_join_digits, g_join_btn, g_join_online_box, g_paste_btn, g_server_btn, g_join_info;
 Held g_host_pill, g_host_digits, g_host_online_box, g_host_share, g_host_header;
 bool g_join_online = false;
 bool g_join_dirty = true;
@@ -354,6 +354,10 @@ std::string g_guest_invite_raw;
 std::mutex g_pending_mtx;
 std::string g_pending_invite;
 bool g_has_pending_invite = false;
+std::string g_pending_server;
+bool g_has_pending_server = false;
+std::string g_server_shown;
+bool g_server_dirty = true;
 MpOnline g_host_shown = MpOnline::Off;
 std::string g_host_text_shown;
 bool g_decorated = false;
@@ -444,6 +448,10 @@ void clicked_type_invite(Obj, void*) {
   rt_android_prompt_invite(g_guest_invite_raw.c_str());
 }
 
+void clicked_server(Obj, void*) {
+  rt_android_prompt_server(mp_get_server().c_str());
+}
+
 void clicked_paste(Obj, void*) {
   char buf[2048] = {};
   rt_android_clipboard_get(buf, sizeof(buf));
@@ -455,6 +463,13 @@ void clicked_share(Obj, void*) {
   std::string c = read_host_code(page);
   if (c.empty()) {
     rt_android_toast("Room code not ready yet.");
+    return;
+  }
+  std::string srv = mp_get_server();
+  if (!srv.empty()) {
+    std::string msg = "Join my ChuChu Rocket! Universe game on " + srv + "! Room code: " + c;
+    std::string toast = "Room code copied: " + c;
+    rt_android_share_text(msg.c_str(), toast.c_str());
     return;
   }
   MpOnline s = mp_state();
@@ -536,10 +551,26 @@ void decorate(Obj page) {
       g_paste_btn.set(pb);
     }
 
+    // 4. Clone [Button] Join Lobby into Dedicated Server button next to LAN | ONLINE pill.
+    Obj sb = clone(go_of(jbtn), panel);
+    if (sb) {
+      strip(go_of(sb));
+      place(sb, {{0.5f, 1}, {0.5f, 1}, {170, -252}, {200, 60}, kMid});
+      V3 one{1, 1, 1};
+      call(sb, "set_localScale", {&one});
+      if (Obj t = deep(sb, "[Text - RTLTMP] Join")) {
+        setup_readout(t, "SERVER", 16.0f, 26.0f);
+      }
+      if (Obj hb = button_in(sb)) on_click(hb, clicked_server);
+      show(go_of(sb), true);
+      g_server_btn.set(sb);
+    }
+
     g_join_digits.set(jdigits);
     g_join_btn.set(jbtn);
     if (jinfo) g_join_info.set(jinfo);
     g_join_dirty = true;
+    g_server_dirty = true;
   }
 
   // --- Host Lobby Code Panel ---
@@ -619,9 +650,11 @@ Obj find_active_game_lobby() {
 }
 
 void update_host_ui(Obj page, bool host) {
+  std::string srv = mp_get_server();
+  bool has_srv = !srv.empty();
   MpOnline s = mp_state();
-  bool on = is_online(s);
-  if (Obj hp = g_host_pill.get()) show(go_of(hp), host);
+  bool on = !has_srv && is_online(s);
+  if (Obj hp = g_host_pill.get()) show(go_of(hp), host && !has_srv);
   if (Obj hs = g_host_share.get()) show(go_of(hs), host);
   if (!host) {
     if (Obj hob = g_host_online_box.get()) show(go_of(hob), false);
@@ -635,7 +668,7 @@ void update_host_ui(Obj page, bool host) {
   if (Obj hob = g_host_online_box.get()) show(go_of(hob), on);
 
   std::string body;
-  std::string hdr = on ? "Online Invite" : "LAN Room Code";
+  std::string hdr = has_srv ? "Server Room Code" : (on ? "Online Invite" : "LAN Room Code");
   if (on) {
     std::string c = read_host_code(page);
     std::string inv = mp_invite(c);
@@ -685,30 +718,61 @@ void update_host_ui(Obj page, bool host) {
 }
 
 void update_join_ui(bool in_lobby) {
-  if (Obj jp = g_join_pill.get()) show(go_of(jp), !in_lobby);
+  std::string srv = mp_get_server();
+  bool has_srv = !srv.empty();
+  if (srv != g_server_shown) {
+    g_server_shown = srv;
+    g_server_dirty = true;
+    g_join_dirty = true;
+  }
+  if (Obj jp = g_join_pill.get()) show(go_of(jp), !in_lobby && !has_srv);
+  if (Obj sb = g_server_btn.get()) show(go_of(sb), !in_lobby);
   if (in_lobby) {
     if (Obj ob = g_join_online_box.get()) show(go_of(ob), false);
     if (Obj pb = g_paste_btn.get()) show(go_of(pb), false);
     return;
   }
-  if (Obj jd = g_join_digits.get()) show(go_of(jd), !g_join_online);
-  if (Obj jb = g_join_btn.get()) show(go_of(jb), !g_join_online);
-  if (Obj ob = g_join_online_box.get()) show(go_of(ob), g_join_online);
-  if (Obj pb = g_paste_btn.get()) show(go_of(pb), g_join_online);
+  bool show_online = !has_srv && g_join_online;
+  if (Obj jd = g_join_digits.get()) show(go_of(jd), !show_online);
+  if (Obj jb = g_join_btn.get()) show(go_of(jb), !show_online);
+  if (Obj ob = g_join_online_box.get()) show(go_of(ob), show_online);
+  if (Obj pb = g_paste_btn.get()) show(go_of(pb), show_online);
+
+  if (g_server_dirty) {
+    g_server_dirty = false;
+    if (Obj jp = g_join_pill.get()) {
+      place(jp, {{0.5f, 1}, {0.5f, 1}, {-110, -252}, {320, 56}, kMid});
+    }
+    if (Obj sb = g_server_btn.get()) {
+      if (has_srv) {
+        place(sb, {{0.5f, 1}, {0.5f, 1}, {0, -252}, {520, 60}, kMid});
+      } else {
+        place(sb, {{0.5f, 1}, {0.5f, 1}, {170, -252}, {200, 60}, kMid});
+      }
+      if (Obj t = deep(sb, "[Text - RTLTMP] Join")) {
+        std::string txt = has_srv ? ("SERVER: " + srv) : "SERVER";
+        setup_readout(t, txt, 14.0f, 26.0f);
+      }
+    }
+  }
 
   if (!g_join_dirty) return;
   g_join_dirty = false;
-  if (Obj jp = g_join_pill.get()) draw_pill(jp, g_join_online);
-  if (Obj ob = g_join_online_box.get()) {
-    if (Obj t = readout_text_in(ob)) {
-      setup_readout(t,
-                    g_guest_invite_shown.empty() ? "Tap to type invite\nor press PASTE"
-                                                 : g_guest_invite_shown,
-                    18.0f, 28.0f);
+  if (!has_srv) {
+    if (Obj jp = g_join_pill.get()) draw_pill(jp, g_join_online);
+    if (Obj ob = g_join_online_box.get()) {
+      if (Obj t = readout_text_in(ob)) {
+        setup_readout(t,
+                      g_guest_invite_shown.empty() ? "Tap to type invite\nor press PASTE"
+                                                   : g_guest_invite_shown,
+                      18.0f, 28.0f);
+      }
     }
   }
   if (Obj ji = g_join_info.get()) {
-    if (g_join_online) {
+    if (has_srv) {
+      setup_readout(ji, "Dedicated server: " + srv + " — enter a 4-letter code, Create a Game, or Quick Match.", 14.0f, 22.0f);
+    } else if (g_join_online) {
       setup_readout(ji, "Tap the box to type an Online Invite, or tap PASTE.", 16.0f, 24.0f);
     } else {
       setup_readout(ji, "Same Wi-Fi? Enter your friend's 4-letter room code and tap Join.", 16.0f, 24.0f);
@@ -722,6 +786,12 @@ void rt_mp_ui_submit_invite(const char* text) {
   std::lock_guard<std::mutex> lk(g_pending_mtx);
   g_pending_invite = text ? text : "";
   g_has_pending_invite = true;
+}
+
+void rt_mp_ui_set_server(const char* addr) {
+  std::lock_guard<std::mutex> lk(g_pending_mtx);
+  g_pending_server = addr ? addr : "";
+  g_has_pending_server = true;
 }
 
 void rt_mp_ui_tick() {
@@ -767,12 +837,34 @@ void rt_mp_ui_tick() {
 
   std::string pending;
   bool have_pending = false;
+  std::string pending_srv;
+  bool have_pending_srv = false;
   {
     std::lock_guard<std::mutex> lk(g_pending_mtx);
     if (g_has_pending_invite) {
       pending = std::move(g_pending_invite);
       g_has_pending_invite = false;
       have_pending = true;
+    }
+    if (g_has_pending_server) {
+      pending_srv = std::move(g_pending_server);
+      g_has_pending_server = false;
+      have_pending_srv = true;
+    }
+  }
+  if (have_pending_srv) {
+    if (mp_set_server(pending_srv)) {
+      std::string s = mp_get_server();
+      if (s.empty()) {
+        rt_android_toast("Switched to Local (LAN/P2P) — exit & re-enter Multiplayer");
+      } else {
+        rt_android_toast(("Server saved: " + s + " — exit & re-enter Multiplayer").c_str());
+      }
+      g_join_online = false;
+      g_join_dirty = true;
+      g_server_dirty = true;
+    } else {
+      rt_android_toast("Invalid server address. Use host or host:port.");
     }
   }
   if (have_pending && !in_lobby) {

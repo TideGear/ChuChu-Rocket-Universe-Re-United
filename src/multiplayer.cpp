@@ -53,6 +53,7 @@ static void mp_log(const char* fmt, ...) {
 #include <bcrypt.h>
 #ifndef CCR_STANDALONE_MP
 #include <mmsystem.h>
+#include <shlobj.h>
 #endif
 #else
 #include <arpa/inet.h>
@@ -1191,8 +1192,57 @@ struct Shared {
   int port = 0;
   int target_port = kMpOnlinePort;
   string key;
+  string save_dir;
+  string dedicated_server;
   std::map<string, Remote> invites;
 } g_sh;
+
+string normalize_server_addr(const string& raw, bool* valid_out) {
+  if (valid_out) *valid_out = true;
+  string s = raw;
+  while (!s.empty() && (unsigned char)s.front() <= ' ') s.erase(s.begin());
+  while (!s.empty() && (unsigned char)s.back() <= ' ') s.pop_back();
+  if (s.empty()) return "";
+  auto starts_ci = [&](const char* pfx) {
+    size_t n = strlen(pfx);
+    if (s.size() < n) return false;
+    for (size_t i = 0; i < n; ++i) {
+      if (tolower((unsigned char)s[i]) != tolower((unsigned char)pfx[i])) return false;
+    }
+    return true;
+  };
+  if (starts_ci("http://")) s.erase(0, 7);
+  else if (starts_ci("https://")) s.erase(0, 8);
+  size_t slash = s.find('/');
+  if (slash != string::npos) s.erase(slash);
+  while (!s.empty() && (unsigned char)s.back() <= ' ') s.pop_back();
+  if (s.empty() || s.size() > 200) {
+    if (valid_out) *valid_out = false;
+    return "";
+  }
+  for (unsigned char ch : s) {
+    if (ch <= ' ' || ch >= 0x7f || ch == '"' || ch == '\\') {
+      if (valid_out) *valid_out = false;
+      return "";
+    }
+  }
+  bool has_port = false;
+  if (s.front() == '[') {
+    size_t rb = s.find(']');
+    if (rb == string::npos) {
+      if (valid_out) *valid_out = false;
+      return "";
+    }
+    has_port = (rb + 1 < s.size() && s[rb + 1] == ':');
+  } else {
+    size_t col = s.rfind(':');
+    if (col != string::npos && s.find(':') == col) {
+      has_port = true;
+    }
+  }
+  if (!has_port && s.front() != '[') s += ":27890";
+  return s;
+}
 
 void wake_online() { g_sh.cv.notify_all(); }
 
@@ -1698,7 +1748,9 @@ void handle_request(Conn* c, const string& path, const string& body, const strin
       return reply(c, refuse(No::Now));
     }
     if (path == "/") {
-      return reply(c, "{\"code\":0,\"server\":\"http://" + url_base_for(c) + "/\"}", "application/json");
+      string target = !g_dedicated ? mp_get_server() : "";
+      if (target.empty()) target = url_base_for(c);
+      return reply(c, "{\"code\":0,\"server\":\"http://" + target + "/\"}", "application/json");
     }
     if (path == "/clientAuth/login") {
       string tok = hex(random_bytes(8));
@@ -2259,7 +2311,75 @@ uint16_t mp_start_with_defs(const char* defs_path, uint16_t gate_port) {
   return g_port;
 }
 
-uint16_t mp_start() { return mp_start_with_defs(nullptr, 0); }
+uint16_t mp_start() {
+#if defined(_WIN32) && !defined(CCR_STANDALONE_MP)
+  if (mp_get_server().empty()) {
+    if (const char* env = getenv("CCR_SAVE_DIR"); env && *env) {
+      mp_set_save_dir(env);
+    } else {
+      static const GUID kLocalAppDataLow = {0xA520A1A4, 0x1780, 0x4FF6, {0xBD, 0x18, 0x16, 0x73, 0x43, 0xC5, 0xAF, 0x16}};
+      PWSTR p = nullptr;
+      if (SUCCEEDED(SHGetKnownFolderPath(kLocalAppDataLow, 0, nullptr, &p)) && p) {
+        std::wstring dir = std::wstring(p) + L"\\SEGA\\ChuChu Rocket! Universe";
+        CoTaskMemFree(p);
+        mp_set_save_dir(rt_utf8(dir.c_str()));
+      }
+    }
+  }
+#endif
+  return mp_start_with_defs(nullptr, 0);
+}
+
+void mp_set_save_dir(const std::string& dir) {
+  string d = dir;
+  while (!d.empty() && (d.back() == '/' || d.back() == '\\')) d.pop_back();
+  std::lock_guard<std::mutex> l(g_sh.mu);
+  g_sh.save_dir = d;
+  if (d.empty() || getenv("CCR_LAN")) return;
+  if (FILE* f = fopen((d + "/multiplayer_server.txt").c_str(), "rb")) {
+    char buf[256] = {};
+    size_t nr = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[nr] = '\0';
+    for (size_t i = 0; i < nr; ++i) {
+      if (buf[i] == '\r' || buf[i] == '\n') { buf[i] = '\0'; break; }
+    }
+    bool ok = false;
+    string norm = normalize_server_addr(buf, &ok);
+    if (ok) {
+      g_sh.dedicated_server = norm;
+      if (!norm.empty()) rt_log("multiplayer: loaded saved dedicated server %s", norm.c_str());
+    }
+  }
+}
+
+bool mp_set_server(const std::string& addr) {
+  bool ok = false;
+  string norm = normalize_server_addr(addr, &ok);
+  if (!ok) return false;
+  string path;
+  {
+    std::lock_guard<std::mutex> l(g_sh.mu);
+    g_sh.dedicated_server = norm;
+    if (!g_sh.save_dir.empty()) path = g_sh.save_dir + "/multiplayer_server.txt";
+  }
+  if (!path.empty()) {
+    if (norm.empty()) {
+      remove(path.c_str());
+    } else if (FILE* f = fopen(path.c_str(), "wb")) {
+      string line = norm + "\n";
+      fwrite(line.data(), 1, line.size(), f);
+      fclose(f);
+    }
+  }
+  rt_log("multiplayer: dedicated server set to %s", norm.empty() ? "local (LAN/P2P)" : norm.c_str());
+  return true;
+}
+
+std::string mp_get_server() {
+  std::lock_guard<std::mutex> l(g_sh.mu);
+  return g_sh.dedicated_server;
+}
 
 void mp_online(bool on) {
   {

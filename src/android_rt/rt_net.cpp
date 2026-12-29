@@ -163,6 +163,34 @@ Java_com_unity3d_player_UnityPlayerActivity_nativeSubmitOnlineInvite(
   }
 }
 
+void rt_android_prompt_server(const char* current_server) {
+  bool attached = false;
+  JNIEnv* env = acquire_env(&attached);
+  if (!env) return;
+  jmethodID mid = env->GetStaticMethodID(g_act_cls, "promptDedicatedServer", "(Ljava/lang/String;)V");
+  if (mid) {
+    jstring jt = env->NewStringUTF(current_server ? current_server : "");
+    env->CallStaticVoidMethod(g_act_cls, mid, jt);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (jt) env->DeleteLocalRef(jt);
+  }
+  if (attached) g_jvm->DetachCurrentThread();
+}
+
+extern "C" __attribute__((visibility("default"))) JNIEXPORT void JNICALL
+Java_com_unity3d_player_UnityPlayerActivity_nativeSetDedicatedServer(
+    JNIEnv* env, jclass, jstring addr) {
+  if (!addr) {
+    rt_mp_ui_set_server("");
+    return;
+  }
+  const char* utf = env->GetStringUTFChars(addr, nullptr);
+  if (utf) {
+    rt_mp_ui_set_server(utf);
+    env->ReleaseStringUTFChars(addr, utf);
+  }
+}
+
 extern "C" __attribute__((visibility("default"))) JNIEXPORT void JNICALL
 Java_com_unity3d_player_UnityPlayerActivity_nativeInitReUnited(
     JNIEnv* env, jclass cls, jstring defs_path, jstring save_dir, jstring streaming_dir) {
@@ -170,7 +198,10 @@ Java_com_unity3d_player_UnityPlayerActivity_nativeInitReUnited(
   if (!g_act_cls && cls) g_act_cls = static_cast<jclass>(env->NewGlobalRef(cls));
   if (save_dir) {
     const char* sutf = env->GetStringUTFChars(save_dir, nullptr);
-    if (sutf && *sutf) rt_plugins_set_save_dir(sutf);
+    if (sutf && *sutf) {
+      rt_plugins_set_save_dir(sutf);
+      mp_set_save_dir(sutf);
+    }
     if (sutf) env->ReleaseStringUTFChars(save_dir, sutf);
   }
   if (streaming_dir) {
