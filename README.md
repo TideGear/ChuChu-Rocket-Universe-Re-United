@@ -4,12 +4,15 @@ A Windows x64 port that builds locally from your own Mac 1.2.1 game. This projec
 
 **The tested Mac edition has 271 extra cut-level bundles absent from the tested iOS edition.** Choose **Cut levels** in the launcher or open **CutLevels.cmd** after setup. Originals and experimental repairs are separate from normal play. Some unfinished levels may fail to load or crash. [See the level guide and duplicate list](docs/cut-levels.md).
 
-**Compatibility depends on the files inside your copy.** The sample Mac executable had already been modified before this project received it. Other 1.2.1 binaries may fail the compatibility check. To check your own .app, .dmg or .ipa locally, run `py -3.12 tools/source.py "path to your copy"`. Only Windows x64 from matching Mac files is playable. Both tested editions supply multiplayer rules and experimental Android tile data. No playable Android APK is available.
+**Compatibility depends on the files inside your copy.** The sample Mac executable had already been modified before this project received it. Other 1.2.1 binaries may fail the compatibility check. To check your own `.app`, `.dmg` or `.ipa` locally, run `py -3.12 tools/build.py <target> "path to your copy" --check` (`windows`, `macos`, `linux`, `android`, `ios`). Windows x64 (from Mac 1.2.1) is playable; native Android ARM64 relink (from iOS 1.3.0) produces a host-verified signed 16 KB-aligned APK (`work/android_relink/ReUnited-Android-Real.apk`, untested on hardware); macOS and iOS native patchers stage patched bundles ready to compile/sign on a Mac; Linux x64 launches the Windows x64 build via Wine/Proton + DXVK (`tools/play_linux.sh`). See [the platform roadmap](docs/roadmap.md).
 
 ## Start on Windows
 
 Install Git for Windows, 7-Zip, Python 3.12 with the Windows py launcher and Tk, and the x64 .NET 6 runtime for Il2CppDumper. Use a writable folder with about 6 GB free. The first build downloads about 850 MB of tools plus Python dependencies.
 
+- **Native Android relink (from iOS 1.3.0)** — Run `py -3.12 tools/build.py android "path\to\iOS.ipa" --relink` to produce a signed 16 KB-aligned Unity `2020.3.12f1` ARM64 APK (`work/android_relink/ReUnited-Android-Real.apk`, host-verified only; never auto-installed).
+- **Native macOS / iOS staging (with optional CI binaries)** — Run `py -3.12 tools/build.py macos "path\to\Mac.app"` or `tools/build.py ios "path\to\iOS.ipa"`. `.github/workflows/ci.yml` builds unsigned `libReUnitedMac.dylib` and `ReUnitediOS.framework` (plus Android/Windows/Linux companion builds) without any game files; pass `--dylib <path>` on macOS, or `--framework <path> --pack-ipa` on iOS to pack an unsigned `.ipa` directly on Windows for sideloading with your own Apple ID (Xcode, Sideloadly, AltStore, or SideStore). Alternatively, compile on a Mac with `src/macos/build_macos.sh` / `src/ios/build_ios.sh`.
+- **Linux x64** — Copy the built Windows `work/game/` directory to Linux and launch with `bash tools/play_linux.sh` (Unity `2018.4.7f1` has no native Linux IL2CPP player; uses Wine/Proton + DXVK).
 - **Release ZIP** — Extract the ZIP, place one .dmg or Mac .app beside ReUnited.exe and run it. With no copy present it opens a DMG picker.
 - **Source checkout** — Run `py -3.12 tools/build.py windows "D:\Games\My Copy.app"` or pass the path to your Mac DMG. Run `Play.cmd` to play. The game itself is in `work/game`.
 - **RecompLauncher and Quiver** — Select your Mac DMG or .app directory in setup. The package includes the setup manifest. Press Play to start the game.
@@ -17,7 +20,7 @@ Install Git for Windows, 7-Zip, Python 3.12 with the Windows py launcher and Tk,
 
 ## Controls and play
 
-Hover the mouse over a tile and press **W A S D** or an **arrow key** to place an arrow relative to the camera. **Q / E** rotate the view. Hold **Shift** with the direction keys for camera movement. The scroll wheel and **- / =** zoom where the board permits. The in-game Controls page still shows the Mac bindings.
+Re-United uses the original Mac controls, matching the in-game Controls page: left-drag on a tile to place an arrow (click to remove it), left-drag off the board / right-drag / **W A S D** or **arrow keys** to rotate the camera, and scroll wheel or **- / =** to zoom where the board permits. XInput controllers map to the Mac gamepad layout (right stick rotates the view).
 
 All 37 of the game's achievements work offline. A banner appears when you unlock one, and **Settings > Achievements** lists them all. They are stored in `achievements.json` beside your save, and progress already in your save is credited the next time you start the game.
 

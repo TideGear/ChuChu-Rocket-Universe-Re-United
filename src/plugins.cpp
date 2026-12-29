@@ -149,54 +149,9 @@ static SV void* joystick_names() {                             // string[]: the 
   for (int i = 0; i < g_npad; i++) ((u64*)(a + 0x20))[i] = str((u64)"Xbox Wireless Controller", 0, 0, 0, 0, 0); return (void*)a;
 }
 
-// Mouse aim + keyboard direction. Use the game's projection, camera-relative
-// exit selection and normal command path for both puzzles and network play.
-struct Point2 { float x, y; };
 struct Point3 { float x, y, z; };
 template<class T> static T game_method(size_t address) {
   return reinterpret_cast<T>(g_img + g_hdr->machHeader + address);
-}
-extern "C" __declspec(dllexport) SV void ccr_gameplay_update(u8* manager, void* method) {
-  using Button = SV u8 (*)(int, void*);
-  auto held = game_method<Button>(0x9e7820);
-  // Replace only the keyboard camera vector. Sticks and pointer gestures
-  // arrive separately through OnCameraMultiAxis and OnMultiTouch.
-  auto key = [&](int k) { return held(k, nullptr) != 0; };
-  bool shift = key(303) || key(304);
-  Point2 camera{float(key('e') - key('q')), 0};
-  if (shift) {
-    camera.x += (key('d') || key(275)) - (key('a') || key(276));
-    camera.y = (key('w') || key(273)) - (key('s') || key(274));
-  }
-  camera.x = fminf(1, fmaxf(-1, camera.x));
-  memcpy(manager + 0x50, &camera, sizeof(camera));
-  manager[0x4c] = camera.x != 0 || camera.y != 0;
-  game_method<SV void (*)(void*, void*)>(0x43a6b0)(manager, method);
-  auto* game = *(u8**)(manager + 0x38);
-  auto* controller = *(u8**)(manager + 0x40);
-  if (!game || !controller || *(u8**)(controller + 0x50) != game) return;
-  auto down = game_method<Button>(0x9e78e0);
-  Point2 dir{};
-  if (down('w', nullptr) || down(273, nullptr)) dir.y = 1;
-  else if (down('s', nullptr) || down(274, nullptr)) dir.y = -1;
-  else if (down('a', nullptr) || down(276, nullptr)) dir.x = -1;
-  else if (down('d', nullptr) || down(275, nullptr)) dir.x = 1;
-  else return;
-  for (int key = 303; key <= 310; ++key) if (held(key, nullptr)) return;
-  if (game_method<Button>(0x9e7a60)(0, nullptr)) return;
-  if (!game_method<SV u8 (*)(void*, void*)>(0x3b61b0)(game, nullptr)) return;
-  Point3 pos{};
-  game_method<SV void (*)(Point3*, void*)>(0x9e7e80)(&pos, nullptr);
-  void* node = game_method<SV void* (*)(void*, Point3, void*)>(0x5b6290)(controller, pos, nullptr);
-  if (!node) return;
-  int id = game_method<SV int (*)(void*, void*)>(0x68ea80)(node, nullptr);
-  auto place = game_method<SV u8 (*)(void*, int, Point2, void*)>(0x3b75c0);
-  bool ok = place(game, id, dir, nullptr);
-#ifdef CCR_TEST
-  rt_log("hover arrow node=%d direction=%g,%g placed=%d", id, dir.x, dir.y, ok);
-#else
-  (void)ok;
-#endif
 }
 
 // Single-bracket UI selection: keep mouse hover and keyboard/gamepad selection mutually exclusive

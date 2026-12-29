@@ -1,0 +1,164 @@
+name: Build Companion Runtimes
+
+on:
+  push:
+    branches: [master, main, in-game-multiplayer]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apple:
+    name: macOS dylib & iOS framework
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build x86_64 libReUnitedMac.dylib
+        run: |
+          mkdir -p dist/ReUnitediOS.framework
+          clang++ -arch x86_64 -std=c++20 -O2 -dynamiclib \
+            -install_name "@executable_path/../Frameworks/libReUnitedMac.dylib" \
+            src/macos/reunited_mac.cpp \
+            -o dist/libReUnitedMac.dylib
+          lipo -info dist/libReUnitedMac.dylib
+          otool -L dist/libReUnitedMac.dylib
+
+      - name: Build arm64 ReUnitediOS.framework
+        run: |
+          xcrun --sdk iphoneos clang++ -arch arm64 -miphoneos-version-min=13.0 \
+            -std=c++20 -O2 -dynamiclib \
+            -install_name "@rpath/ReUnitediOS.framework/ReUnitediOS" \
+            src/ios/reunited_ios.cpp \
+            -o dist/ReUnitediOS.framework/ReUnitediOS
+          cp src/ios/Info.plist dist/ReUnitediOS.framework/Info.plist
+          lipo -info dist/ReUnitediOS.framework/ReUnitediOS
+          otool -L dist/ReUnitediOS.framework/ReUnitediOS
+
+      - name: Build portable macOS library (CMake)
+        run: |
+          cmake -S . -B build_mac -DCMAKE_BUILD_TYPE=Release
+          cmake --build build_mac --config Release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reunited-macos-dylib
+          path: dist/libReUnitedMac.dylib
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reunited-ios-framework
+          path: dist/ReUnitediOS.framework/
+          if-no-files-found: error
+
+  android:
+    name: Android ARM64 runtimes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile libccr_android_rt.so and libccrboard.so (16 KB aligned)
+        run: |
+          set -euo pipefail
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
+            NDK="$(ls -d /usr/local/lib/android/sdk/ndk/* | sort -V | tail -1)"
+          fi
+          echo "Using NDK: $NDK"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p dist
+
+          "$BIN/aarch64-linux-android26-clang++" \
+            -std=c++20 -shared -O2 -fPIC \
+            -Wl,-z,max-page-size=16384 \
+            -Wl,-soname,libccr_android_rt.so \
+            -Wl,--export-dynamic \
+            -static-libstdc++ \
+            src/android_rt/*.cpp \
+            -llog -landroid -ldl -lm -lc \
+            -o dist/libccr_android_rt.so
+
+          cmake -S . -B build_android \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-26 \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build_android
+          cp build_android/libccrboard.so dist/libccrboard.so
+
+          for so in dist/libccr_android_rt.so dist/libccrboard.so; do
+            echo "=== Checking $so ==="
+            out="$("$BIN/llvm-readelf" -l -d "$so")"
+            echo "$out" | grep -E "LOAD|TEXTREL" || true
+            python3 -c 'import re, sys; so, out = sys.argv[1], sys.argv[2]; assert "TEXTREL" not in out, f"TEXTREL in {so}"; aligns = [int(m.group(1), 16) for m in re.finditer(r"^\s*LOAD\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+[RWE ]+\s+(0x[0-9a-f]+)", out, re.M)]; assert aligns and all(a >= 0x4000 for a in aligns), f"Bad LOAD align in {so}: {[hex(a) for a in aligns]}"; print(f"{so}: {len(aligns)} LOAD, min {hex(min(aligns))}, 0 TEXTREL")' "$so" "$out"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reunited-android-arm64-rt
+          path: |
+            dist/libccr_android_rt.so
+            dist/libccrboard.so
+          if-no-files-found: error
+
+  windows:
+    name: Windows tools ZIP & portable DLL
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build portable Windows library (CMake)
+        run: |
+          cmake -S . -B build_win -DCMAKE_BUILD_TYPE=Release
+          cmake --build build_win --config Release
+
+      - name: Package tools-only ReUnited-windows-x64.zip
+        shell: pwsh
+        run: |
+          if (Test-Path "C:\msys64\mingw64\bin") { $env:PATH = "C:\msys64\mingw64\bin;$env:PATH" }
+          python tools/package.py
+
+      - name: Check Python syntax and run zero-game-file tests
+        shell: pwsh
+        run: |
+          $pyFiles = Get-ChildItem -Path tools, tests -Filter *.py | ForEach-Object { $_.FullName }
+          python -m py_compile $pyFiles
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/test_ci_host.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reunited-windows-tools
+          path: build/ReUnited-windows-x64.zip
+          if-no-files-found: error
+
+  linux-checks:
+    name: Linux build & host checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build portable Linux library (CMake)
+        run: |
+          cmake -S . -B build_linux -DCMAKE_BUILD_TYPE=Release
+          cmake --build build_linux
+
+      - name: Syntax-check shell scripts
+        run: |
+          bash -n tools/play_linux.sh src/macos/build_macos.sh src/ios/build_ios.sh build.sh
+
+      - name: Check Python syntax and run zero-game-file tests
+        run: |
+          python3 -m py_compile tools/*.py tests/*.py
+          python3 tests/test_ci_host.py

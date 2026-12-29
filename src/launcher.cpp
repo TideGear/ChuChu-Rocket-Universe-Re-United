@@ -1,6 +1,7 @@
 // Windows release entry point. Keep the Python launcher attached for the
 // lifetime of the game and pass file names directly, without a command shell.
 #include <windows.h>
+#include <cstdio>
 #include <string>
 
 int wmain() {

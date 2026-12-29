@@ -116,11 +116,10 @@ while len(ccr) % 16: ccr.append(0xCC)
 entry = len(ccr); ccr.extend(b'\x4C\x8D\x0D' + b'\0' * 4 + b'\xFF\x25' + b'\0' * 4)
 while len(ccr) % 16: ccr.append(0xCC)
 pers = len(ccr); ccr.extend(b'\xFF\x25' + b'\0' * 4)
-# Route GameplayControllerManager.OnUpdate and the HLSelectable/HLInputModule
-# selection hooks through CcrRuntime.dll. Each site is a 5-byte call (E8) or
+# Route the HLSelectable/HLInputModule selection hooks and UI hooks through
+# CcrRuntime.dll. Each site is a 5-byte call (E8) or
 # post-epilogue tail-jump (E9), so .pdata unwind ranges remain unchanged.
 HOOKS = [
-    (0x43c377, 0xe8, 0x43a6b0, b'ccr_gameplay_update'),
     (0x4983db, 0xe9, 0x77f590, b'ccr_is_object_selected'),
     (0x4904bc, 0xe9, 0x491170, b'ccr_selectable_pointer_enter'),
     (0x49046a, 0xe8, 0x491170, b'ccr_selectable_pointer_enter'),

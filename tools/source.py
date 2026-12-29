@@ -17,6 +17,7 @@ from lan_protocol import Reader
 DEFS = "Game Definitions/game_definitions.bytes"
 MAC_CODE = "51b8f326b3772ab12bd591bb9e3033e68dcac68ea23226853fccdc1fbf0dcffd"
 MAC_METADATA = "320a46af72edb8497a785ff79011c59f706c4de66eaee7be2ca09937f4cf92fa"
+IOS_FRAMEWORK = "a9ad903fffd248e17c7e4c9648b89a95425f9b4bd7bd83624a8d7eca88d3665f"
 RULESET = "6f5e74e67b0d7c8db79703d13330d73ca79f27501513b55b5634543dadcf3a07"
 SOURCE_ERRORS = (OSError, ValueError, RuntimeError, zipfile.BadZipFile,
                  plistlib.InvalidFileException, subprocess.CalledProcessError)
@@ -126,6 +127,28 @@ def inspect_source(path):
                         reason = "Missing Mac game data file " + name
                         break
             report["windows"] = reason
+            report["macos"] = "supported" if reason == "supported" else reason
+            report["linux"] = (
+                "supported (Wine/Proton + DXVK via Windows x64 build)" if reason == "supported" else reason
+            )
+            report["android_relink"] = "requires iOS 1.3.0 ARM64 copy (use --portable-apk for Mac portable engine)"
+            report["ios"] = "requires iOS 1.3.0 copy"
+        else:
+            fw = read("Frameworks/UnityFramework.framework/UnityFramework", 128 << 20)
+            fw_sha = hashlib.sha256(fw).hexdigest()
+            report["framework_sha256"] = fw_sha
+            ggm_head = read(base + "globalgamemanagers", 16 << 20)[:64]
+            ios_reason = "supported"
+            if fw_sha != IOS_FRAMEWORK:
+                ios_reason = "Unrecognized iOS UnityFramework. The native iOS/Android relink needs the tested 1.3.0 layout."
+            elif b"2020.3.12f1\0" not in ggm_head:
+                ios_reason = "Expected Unity 2020.3.12f1 iOS game data."
+            elif report["server"] != "supported":
+                ios_reason = report["server"]
+            report["android_relink"] = ios_reason
+            report["ios"] = ios_reason
+            report["macos"] = "requires Mac 1.2.1 copy"
+            report["linux"] = "requires Mac 1.2.1 copy"
         return path.resolve(), report, defs
 
 

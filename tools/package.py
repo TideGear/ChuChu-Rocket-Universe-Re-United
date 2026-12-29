@@ -1,6 +1,7 @@
 """Build a Windows launcher ZIP from an explicit list of project sources."""
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import zipfile
 
@@ -18,9 +19,17 @@ def package():
     build = ROOT / "build"
     build.mkdir(exist_ok=True)
     exe = build / "ReUnited.exe"
-    compiler = next((ROOT / "work/llvm").glob("*/bin/clang++.exe"))
-    subprocess.run([compiler, "-O2", "-static", "-municode", "-s", "-Wl,--no-insert-timestamp",
-                    ROOT / "src/launcher.cpp", "-o", exe], check=True)
+    compiler = next((ROOT / "work/llvm").glob("*/bin/clang++.exe"), None)
+    if compiler is None:
+        for name in ("x86_64-w64-mingw32-clang++", "x86_64-w64-mingw32-g++", "g++", "clang++"):
+            found = shutil.which(name)
+            if found:
+                compiler = found
+                break
+    if compiler is None:
+        raise RuntimeError("No C++ compiler found (expected work/llvm/*/bin/clang++.exe, clang++, or g++).")
+    subprocess.run([str(compiler), "-O2", "-static", "-municode", "-s", "-Wl,--no-insert-timestamp",
+                    str(ROOT / "src/launcher.cpp"), "-o", str(exe)], check=True)
     out = build / "ReUnited-windows-x64.zip"
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for name in FILES:

@@ -1,0 +1,346 @@
+"""Host-only verification for Stage 2A/2B (iOS 1.3.0 UnityFramework -> Android ARM64 APK + converted assets).
+
+Does NOT touch or install to any connected phone.
+"""
+from concurrent.futures import ProcessPoolExecutor
+import json
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import build_android_relink
+import convert_ios_android
+
+WORK = ROOT / "work"
+OUT_DIR = WORK / "android_relink"
+IOS_DATA = WORK / "ipa/Payload/ChuChu.app/Data"
+UF_PATH = WORK / "ipa/Payload/ChuChu.app/Frameworks/UnityFramework.framework/UnityFramework"
+LIBIL2CPP = OUT_DIR / "libil2cpp.so"
+LIBRT = OUT_DIR / "libccr_android_rt.so"
+REPORT = OUT_DIR / "relink_report.json"
+CONV_REPORT = OUT_DIR / "conversion_report.json"
+ASSETS_DIR = OUT_DIR / "assets"
+APK_PATH = OUT_DIR / "ReUnited-Android-Real.apk"
+LIBUNITY = WORK / "unityandroid/player/Variations/il2cpp/Release/Libs/arm64-v8a/libunity.so"
+LIBMAIN = WORK / "unityandroid/player/Variations/il2cpp/Release/Libs/arm64-v8a/libmain.so"
+_BT, _ANDROID_JAR, CLANGXX, _EXT, _EXE = build_android_relink._android_tools()
+NDK_BIN = CLANGXX.parent
+READELF = NDK_BIN / f"llvm-readelf{_EXE}"
+NM = NDK_BIN / f"llvm-nm{_EXE}"
+DWARFDUMP = NDK_BIN / f"llvm-dwarfdump{_EXE}"
+OBJDUMP = NDK_BIN / f"llvm-objdump{_EXE}"
+PY = sys.executable
+
+
+def run(cmd):
+    r = subprocess.run([str(x) for x in cmd], capture_output=True, text=True, errors="replace")
+    if r.returncode != 0:
+        raise RuntimeError(f"Command failed ({r.returncode}): {cmd}\nSTDOUT:\n{r.stdout}\nSTDERR:\n{r.stderr}")
+    return r.stdout
+
+
+def check_elf_headers_and_loads(so_path: Path):
+    raw = so_path.read_bytes()
+    assert raw[:6] == b"\x7fELF\x02\x01", f"Not ELF64 LE: {so_path}"
+    e_type, e_machine = struct.unpack_from("<HH", raw, 16)
+    assert e_type == 3 and e_machine == 183, f"Expected ET_DYN AArch64, got {e_type}/{e_machine}"
+
+    out = run([READELF, "-l", "-d", so_path])
+    loads = []
+    for ln in out.splitlines():
+        m = re.match(r"\s*LOAD\s+(0x[0-9a-f]+)\s+(0x[0-9a-f]+)\s+(0x[0-9a-f]+)\s+(0x[0-9a-f]+)\s+(0x[0-9a-f]+)\s+([RWE ]+)\s+(0x[0-9a-f]+)", ln)
+        if m:
+            off, va, _pa, fsz, msz, _flg, al = m.groups()
+            off_i, va_i, al_i = int(off, 16), int(va, 16), int(al, 16)
+            assert al_i >= 0x4000, f"{so_path.name} PT_LOAD align < 16KB: {al}"
+            assert (off_i % al_i) == (va_i % al_i), f"{so_path.name} misaligned off={off} va={va} align={al}"
+            loads.append((off_i, va_i, int(fsz, 16), int(msz, 16), al_i))
+    assert loads, f"No PT_LOAD segments in {so_path}"
+    assert "TEXTREL" not in out, f"Forbidden TEXTREL in {so_path}!"
+    return loads, out
+
+
+def parse_rt_registered_syms():
+    syms = set()
+    rt_dir = ROOT / "src/android_rt"
+    pat = re.compile(r'\bE\(\s*(?:CSTR\s+|STR\s+)?"([^"]+)"')
+    for cpp in sorted(rt_dir.glob("*.cpp")):
+        txt = cpp.read_text(encoding="utf-8")
+        for m in re.finditer(r'\bE\(\s*(CSTR|STR)?\s*"([^"]+)"', txt):
+            prefix, name = m.groups()
+            if prefix == "STR":
+                syms.add("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE" + name)
+            elif prefix == "CSTR":
+                syms.add("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE" + name)
+            else:
+                syms.add(name)
+    return syms
+
+
+def _scan_converted_file(path_str: str):
+    import UnityPy
+    env = UnityPy.load(path_str)
+    top = env.file
+    sfs = list(convert_ios_android._iter_serialized(top)) if top is not None else []
+    shaders = 0
+    metal_shaders = []
+    non_gles3_shaders = []
+    pvrtc_textures = []
+    for sf in sfs:
+        for o in sf.objects.values():
+            tn = o.type.name
+            if tn == "Shader":
+                shaders += 1
+                t = o.read_typetree()
+                sname = t.get("m_ParsedForm", {}).get("m_Name", str(o.path_id))
+                plats = t.get("platforms", [])
+                if 14 in plats:
+                    metal_shaders.append((path_str, sname, plats))
+                if 9 not in plats:
+                    non_gles3_shaders.append((path_str, sname, plats))
+            elif tn == "Texture2D":
+                t = o.read_typetree()
+                fmt = t.get("m_TextureFormat")
+                if fmt in (32, 33):
+                    pvrtc_textures.append((path_str, t.get("m_Name", str(o.path_id)), fmt))
+    return shaders, metal_shaders, non_gles3_shaders, pvrtc_textures
+
+
+def check_apk_and_assets():
+    import UnityPy
+    from UnityPy.enums import BuildTarget
+
+    bt, _android_jar, _clang, ext, exe = build_android_relink._android_tools()
+    assert APK_PATH.is_file(), f"Missing built APK: {APK_PATH}"
+
+    # 10. APK 16KB alignment and v2+v3 signing
+    run([bt / f"zipalign{exe}", "-c", "-P", "16", "4", APK_PATH])
+    verify_out = run([bt / f"apksigner{ext}", "verify", "--verbose", APK_PATH])
+    assert "Verified using v2 scheme (APK Signature Scheme v2): true" in verify_out, verify_out
+    assert "Verified using v3 scheme (APK Signature Scheme v3): true" in verify_out, verify_out
+    print(f"APK alignment & signing OK: {APK_PATH.name} ({APK_PATH.stat().st_size:,} bytes, 16KB aligned, v2+v3)")
+
+    # 11. APK structure & 16KB ELF compliance on all 4 .so libraries
+    required_stored_libs = [
+        "lib/arm64-v8a/libmain.so",
+        "lib/arm64-v8a/libunity.so",
+        "lib/arm64-v8a/libil2cpp.so",
+        "lib/arm64-v8a/libccr_android_rt.so",
+    ]
+    required_stored_assets = [
+        "assets/bin/Data/globalgamemanagers",
+        "assets/bin/Data/Managed/Metadata/global-metadata.dat",
+        "assets/bin/Data/unity default resources",
+        "assets/bin/Data/Resources/unity_builtin_extra",
+        "assets/AssetBundles/ios/boot-3845275013",
+    ]
+    with zipfile.ZipFile(APK_PATH) as zf:
+        infos = {zi.filename: zi for zi in zf.infolist()}
+        assert "classes.dex" in infos, "Missing classes.dex in APK"
+        for name in required_stored_libs + required_stored_assets:
+            assert name in infos, f"Missing {name} in APK"
+            assert infos[name].compress_type == zipfile.ZIP_STORED, f"{name} must be ZIP_STORED"
+    loads_main, _ = check_elf_headers_and_loads(LIBMAIN)
+    loads_unity, _ = check_elf_headers_and_loads(LIBUNITY)
+    print(
+        f"APK structure & ELF OK: classes.dex, 4 ZIP_STORED .so "
+        f"(libmain {len(loads_main)} PT_LOAD, libunity {len(loads_unity)} PT_LOAD, align>=16KB), "
+        f"{len(required_stored_assets)} key assets ZIP_STORED"
+    )
+
+    # 12. Converted assets audit (report, globalgamemanagers, 0 Metal shaders, 0 PVRTC textures)
+    assert CONV_REPORT.is_file(), f"Missing conversion report: {CONV_REPORT}"
+    crep = json.loads(CONV_REPORT.read_text(encoding="utf-8"))
+    assert crep["files_failed"] == 0, crep
+    # 308 converted iOS shaders + 6 native GLES3 shaders in replaced Android `unity default resources` = 314 total.
+    assert crep["shaders_converted"] == 308, crep
+    assert crep["pvrtc_converted"] == 99, crep
+    assert crep["replaced_unity_default_resources"] is True, crep
+
+    ggm_env = UnityPy.load(str(ASSETS_DIR / "bin/Data/globalgamemanagers"))
+    ggm_sfs = list(convert_ios_android._iter_serialized(ggm_env.file))
+    assert ggm_sfs and ggm_sfs[0].target_platform == BuildTarget.Android, ggm_sfs[0].target_platform if ggm_sfs else None
+    found_bs = False
+    for sf in ggm_sfs:
+        for o in sf.objects.values():
+            if o.type.name == "BuildSettings":
+                t = o.read_typetree()
+                assert t["m_GraphicsAPIs"] == [11], t["m_GraphicsAPIs"]
+                found_bs = True
+    assert found_bs, "Missing BuildSettings in converted globalgamemanagers"
+
+    scan_files = [
+        str(p)
+        for p in sorted(ASSETS_DIR.rglob("*"))
+        if p.is_file() and convert_ios_android._is_unity_data_file(p)
+    ]
+    total_sh = 0
+    metal_all = []
+    non_gles3_all = []
+    pvrtc_all = []
+    with ProcessPoolExecutor(max_workers=8) as ex:
+        for sh, m_sh, ng_sh, pv in ex.map(_scan_converted_file, scan_files):
+            total_sh += sh
+            metal_all.extend(m_sh)
+            non_gles3_all.extend(ng_sh)
+            pvrtc_all.extend(pv)
+    assert not metal_all, f"Metal shaders remaining: {metal_all[:5]}"
+    assert not non_gles3_all, f"Shaders missing GLES3 (9): {non_gles3_all[:5]}"
+    assert not pvrtc_all, f"PVRTC textures remaining: {pvrtc_all[:5]}"
+    udr_sh, udr_m, udr_ng, udr_pv = _scan_converted_file(str(ASSETS_DIR / "bin/Data/unity default resources"))
+    assert udr_sh == 6 and not udr_m and not udr_ng and not udr_pv, (udr_sh, udr_m, udr_ng, udr_pv)
+    assert total_sh + udr_sh == 314, (total_sh, udr_sh)
+    print(f"Converted assets audit OK: {len(scan_files)} data files, {total_sh} converted + {udr_sh} Android builtin = 314 shaders (0 Metal, all GLES3), 0 PVRTC")
+
+    # 13. PVRTC -> RGBA32 round-trip orientation & pixel parity on >=3 converted textures
+    checked_tex = []
+    for p in sorted(IOS_DATA.rglob("*")):
+        if len(checked_tex) >= 3:
+            break
+        if not p.is_file() or not convert_ios_android._is_unity_data_file(p):
+            continue
+        rel = p.relative_to(IOS_DATA)
+        conv_p = (ASSETS_DIR / Path(*rel.parts[1:])) if rel.parts[0] == "Raw" else (ASSETS_DIR / "bin/Data" / rel)
+        if not conv_p.is_file() or rel == Path("unity default resources"):
+            continue
+        src_env = UnityPy.load(str(p))
+        src_objs = {}
+        for sf in convert_ios_android._iter_serialized(src_env.file):
+            for o in sf.objects.values():
+                if o.type.name == "Texture2D":
+                    t = o.read_typetree()
+                    if t.get("m_TextureFormat") in (32, 33):
+                        src_objs[(sf.name, o.path_id)] = (t.get("m_Name", str(o.path_id)), o)
+                        if len(src_objs) >= 3 - len(checked_tex):
+                            break
+            if len(src_objs) >= 3 - len(checked_tex):
+                break
+        if not src_objs:
+            continue
+        dst_env = UnityPy.load(str(conv_p))
+        dst_objs = {}
+        for sf in convert_ios_android._iter_serialized(dst_env.file):
+            for o in sf.objects.values():
+                if (sf.name, o.path_id) in src_objs:
+                    dst_objs[(sf.name, o.path_id)] = o
+        for key, (tname, so) in src_objs.items():
+            assert key in dst_objs, f"Missing converted texture {tname} ({key}) in {conv_p}"
+            do = dst_objs[key]
+            dt = do.read_typetree()
+            assert dt.get("m_TextureFormat") == 4, f"{tname}: expected RGBA32 (4), got {dt.get('m_TextureFormat')}"
+            s_img = so.read().image.convert("RGBA")
+            d_img = do.read().image.convert("RGBA")
+            assert s_img.size == d_img.size, f"{tname}: size mismatch {s_img.size} vs {d_img.size}"
+            assert s_img.tobytes() == d_img.tobytes(), f"{tname}: pixel/orientation mismatch after PVRTC->RGBA32!"
+            checked_tex.append(f"{tname} {s_img.size[0]}x{s_img.size[1]}")
+    assert len(checked_tex) >= 3, f"Expected >=3 PVRTC round-trip checks, got {checked_tex}"
+    print(f"PVRTC->RGBA32 parity OK ({len(checked_tex)} textures): {', '.join(checked_tex)}")
+
+
+def main():
+    assert UF_PATH.is_file(), f"Missing iOS UnityFramework: {UF_PATH}"
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+
+    # 1. Unity 2020.3.12f1 Android player check
+    run([PY, ROOT / "tools/unity_android.py", "--check"])
+
+    # 2. Relink iOS UnityFramework -> libil2cpp.so
+    print(run([PY, ROOT / "tools/recomp_ios_android.py", UF_PATH, LIBIL2CPP, REPORT]).strip())
+
+    # 3. Compile libccr_android_rt.so
+    rt_srcs = [
+        ROOT / "src/android_rt/rt_main.cpp",
+        ROOT / "src/android_rt/rt_cxx.cpp",
+        ROOT / "src/android_rt/rt_darwin.cpp",
+        ROOT / "src/android_rt/rt_plugins.cpp",
+        ROOT / "src/android_rt/rt_net.cpp",
+    ]
+    run([
+        CLANGXX, "-std=c++20", "-shared", "-O2", "-fPIC",
+        "-Wl,-z,max-page-size=16384",
+        "-Wl,-soname,libccr_android_rt.so",
+        "-Wl,--export-dynamic",
+        "-static-libstdc++",
+        *rt_srcs,
+        "-llog", "-landroid", "-ldl", "-lm", "-lc",
+        "-o", LIBRT,
+    ])
+
+    # 4. ELF64 AArch64, 16KB align, zero TEXTREL
+    loads_il, _dyn_il = check_elf_headers_and_loads(LIBIL2CPP)
+    loads_rt, _dyn_rt = check_elf_headers_and_loads(LIBRT)
+    print(f"ELF checks OK: libil2cpp.so ({len(loads_il)} PT_LOAD, align=64KB), libccr_android_rt.so ({len(loads_rt)} PT_LOAD, align=16KB), 0 TEXTREL")
+
+    # 5. libunity.so il2cpp_* export coverage (225/225)
+    needed_il2cpp = sorted(set(m.decode() for m in re.findall(rb"\x00(il2cpp_[a-z0-9_]+)\x00", LIBUNITY.read_bytes())))
+    il_exports = set()
+    for ln in run([NM, "-D", "--defined-only", LIBIL2CPP]).splitlines():
+        parts = ln.split()
+        if len(parts) >= 3:
+            il_exports.add(parts[2])
+    missing_api = [s for s in needed_il2cpp if s not in il_exports]
+    assert not missing_api, f"Missing il2cpp_* exports in libil2cpp.so: {missing_api}"
+    assert "ccr_get_android_header" in il_exports
+    print(f"il2cpp_* API coverage OK: {len(needed_il2cpp)}/{len(needed_il2cpp)} matched")
+
+    # 6. libil2cpp.so R_AARCH64_GLOB_DAT imports satisfied by libccr_android_rt.so
+    rt_exports = set()
+    for ln in run([NM, "-D", "--defined-only", LIBRT]).splitlines():
+        parts = ln.split()
+        if len(parts) >= 3:
+            rt_exports.add(parts[2])
+    rel_out = run([READELF, "-r", LIBIL2CPP])
+    glob_imports = re.findall(r"R_AARCH64_GLOB_DAT\s+[0-9a-f]+\s+(\S+)", rel_out)
+    assert glob_imports, "No GLOB_DAT relocations found!"
+    missing_rt = [s for s in glob_imports if s not in rt_exports]
+    assert not missing_rt, f"Missing runtime exports in libccr_android_rt.so: {missing_rt}"
+    print(f"GLOB_DAT imports OK: {len(glob_imports)}/{len(glob_imports)} exported by libccr_android_rt.so")
+
+    # 7. Reachable non-plugin Mach-O stubs coverage
+    report = json.loads(REPORT.read_text(encoding="utf-8"))
+    rt_syms = parse_rt_registered_syms()
+    stubs_reach = report["reachable_audit"]["stubs_reachable"]
+    missing_stubs = [s for s in stubs_reach if s not in rt_syms]
+    assert not missing_stubs, f"Missing reachable non-plugin Mach-O stubs in src/android_rt/: {missing_stubs}"
+    print(f"Reachable Mach-O stubs OK: {len(stubs_reach)}/{len(stubs_reach)} covered in src/android_rt/")
+
+    # 8. DWARF .eh_frame verification (0 errors/warnings + Mode-3 advance_loc check)
+    dw = subprocess.run([str(DWARFDUMP), "--eh-frame", str(LIBIL2CPP)], capture_output=True, text=True, errors="replace")
+    assert dw.returncode == 0, f"llvm-dwarfdump failed: {dw.stderr[:400]}"
+    bad_lines = [ln for ln in dw.stdout.splitlines() if re.search(r"error:|warning:|invalid|unknown|corrupt", ln, re.I)]
+    assert not bad_lines, f"DWARF errors: {bad_lines[:10]}"
+    cie_count = sum(1 for ln in dw.stdout.splitlines() if ln.endswith(" CIE"))
+    fde_count = sum(1 for ln in dw.stdout.splitlines() if " FDE cie=" in ln)
+    assert cie_count == 2, f"Expected 2 CIEs, got {cie_count}"
+    assert fde_count == report["eh_frame_stats"]["total_fdes"], (fde_count, report["eh_frame_stats"]["total_fdes"])
+    # Check Mode-3 FDE 0x2e808 has byte-exact advance_loc (4 bytes, NOT 16!)
+    idx = dw.stdout.find("pc=0002e808...0002e814")
+    assert idx >= 0, "Missing Mode-3 FDE for 0x2e808!"
+    snippet = dw.stdout[idx : idx + 250]
+    assert "advance_loc: 4 to 0x2e80c" in snippet, f"Bad Mode-3 advance_loc:\n{snippet}"
+    print(f".eh_frame OK: {cie_count} CIEs, {fde_count} FDEs ({report['eh_frame_stats']['lsda']} LSDA), 0 errors, Mode-3 exact")
+
+    # 9. Verify all 85 ARM64 branch patches (4 op + 81 plugin/objc/FairPlay) decode to b 0x227...
+    ccr_text_va = int(report["segments"]["ccr_text_va"], 16)
+    all_patches = [int(x, 16) for x in report["op_patches"]] + [int(p["va"], 16) for p in report["plugin_patches"]]
+    for va in all_patches:
+        dis = run([OBJDUMP, "-d", f"--start-address={hex(va)}", f"--stop-address={hex(va + 4)}", LIBIL2CPP])
+        m = re.search(r"\tb\t(0x[0-9a-f]+)", dis)
+        assert m, f"Patch at {hex(va)} is not an unconditional B:\n{dis}"
+        tgt = int(m.group(1), 16)
+        assert ccr_text_va <= tgt < ccr_text_va + 0x10000, f"Patch target out of .ccr_text: {hex(va)} -> {hex(tgt)}"
+    print(f"Branch patches OK: {len(all_patches)}/{len(all_patches)} decode to valid B -> .ccr_text")
+
+    # 10-13. Stage 2B APK & converted assets verification
+    check_apk_and_assets()
+
+    print("STAGE 2A/2B HOST VERIFICATION PASSED")
+
+
+if __name__ == "__main__":
+    main()

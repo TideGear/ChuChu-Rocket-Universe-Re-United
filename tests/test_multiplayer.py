@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from lan_protocol import Reader, encode, packet
 from lan_server import DATA, PLACE_ARROW
+from source import read_definitions, ruleset
 
 HOST = ROOT / "build/test/mp_host.exe"
 OFF, OPENING, READY, MANUAL, BLOCKED, FAILED = range(6)
@@ -212,6 +213,7 @@ class Multiplayer(unittest.TestCase):
             for p in (a, b):
                 p.send("BattleClientUpdate", 0, [[p.index, 5, PLACE_ARROW, 40 + p.index, 2, 0], [1 - p.index, 5, PLACE_ARROW, 9, 2, 0]], [])
             a.send("BattleClientUpdate", 0, [], [[0, [[0, 1], [1, 2]], 0]])
+            a.send("BattleClientUpdate", 0, [], [[0, [[0, 1], [1, 2]], 0]])  # blocked: must not emit a second bonus
             seen = []
             for p in (a, b):
                 p.seen = []
@@ -220,7 +222,12 @@ class Multiplayer(unittest.TestCase):
             self.assertEqual(seen[0], seen[1])
             self.assertEqual([f[0] for f in seen[0]], list(range(len(seen[0]))))
             self.assertEqual(sorted(c[3] for f in seen[0] for c in f[1]), [40 + a.index, 40 + b.index])
-            self.assertEqual(sum(len(f[3]) for f in seen[0]), 1)                 # the roulette
+            sent_bonuses = [bon for f in seen[0] for bon in f[3]]
+            self.assertEqual(len(sent_bonuses), 1)                               # the roulette (second blocked)
+            valid_bonus_kinds = {bon[0] & 0xffffffff for bon in ruleset(read_definitions(DATA))[1]}
+            self.assertGreaterEqual(sent_bonuses[0][1], 0)
+            self.assertLessEqual(sent_bonuses[0][1], 0xffffffff)                 # must be 32-bit unsigned, not sign-extended 64-bit
+            self.assertIn(sent_bonuses[0][1], valid_bonus_kinds)
             b.send("BattleScores", [[0, 3], [1, 43]])
             a.send("BattleScores", [[0, 3], [1, 43]])
             results = [p.wait("BattleResult") for p in (a, b)]

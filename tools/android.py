@@ -1,7 +1,9 @@
 """Prepare an experimental native board reader/renderer/simulator and local board data, without an APK or device access."""
+import json
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -432,22 +434,39 @@ def prepare(app, platform):
     lib = out / "libccrboard.so"
     subprocess.run([compiler, "--target=aarch64-linux-android26", "-std=c++20", "-O2", "-shared", "-fPIC",
                     "-fvisibility=hidden", "-static-libstdc++", "-Wl,-z,max-page-size=16384",
-                    ROOT / "src/board.cpp", "-o", lib], check=True)
+                    ROOT / "src/board.cpp", ROOT / "src/touch.cpp", ROOT / "src/portable_lan.cpp",
+                    ROOT / "src/android_jni.cpp", "-landroid", "-llog", "-o", lib], check=True)
     with lib.open("rb") as stream:
         header = stream.read(20)
         if header[:6] != b"\x7fELF\x02\x01" or header[16:20] != b"\x03\0\xb7\0":
             raise ValueError("Unexpected Android native library format.")
 
-    # Load single-edition metadata and level conditions strictly from `app` alone.
-    modes = {}
+    # Load single-edition metadata, Story graph order, and level conditions strictly from `app` alone.
+    meta = {}
+    story_order = {}
     for name, raw in bundle_files(app, "metagame"):
         if name.lower().startswith("metagamedata-"):
             env = UnityPy.load(raw)
+            objs = {}
+            graphs = []
             for o in env.objects:
                 if o.type.name == "MonoBehaviour":
                     d = o.read_typetree()
+                    objs[o.path_id] = d
                     if "m_gameModeType" in d:
-                        modes[o.path_id] = d["m_gameModeType"]
+                        meta[o.path_id] = (int(d["m_gameModeType"]), d.get("m_levelNameFallback") or "")
+                    if "m_graphs" in d:
+                        graphs.extend(g["m_PathID"] for g in d.get("m_graphs", ()) if g.get("m_PathID"))
+            idx = 0
+            for gid in graphs:
+                g = objs.get(gid) or {}
+                for node in g.get("m_nodes", ()) or ():
+                    lpid = node.get("m_levelToPlay", {}).get("m_PathID", 0)
+                    ldef = objs.get(lpid) or {}
+                    lname = (ldef.get("m_levelDefinitionName") or "").lower()
+                    if lname and lname not in story_order:
+                        story_order[lname] = idx
+                        idx += 1
     conds = {}
     for name, raw in bundle_files(app, "game"):
         if name.lower().startswith("definition_assets-"):
@@ -461,6 +480,7 @@ def prepare(app, platform):
     seen = set()
     totals = [0, 0, 0, 0, 0]  # tiles, fences, bridges, entities, conditions
     board_count = 0
+    manifest_boards = []
     temp = out / "boards.tmp"
     with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, raw in levels(app):
@@ -478,8 +498,10 @@ def prepare(app, platform):
                 ent_mb = fields.get(ent_pid)
                 info_pid = lv.get("Information", {}).get("m_PathID", 0)
                 cond_pid = lv.get("LevelConditions", {}).get("m_PathID", 0)
-                blob = encode_board(field, lv, ent_mb, modes.get(info_pid, 255), conds.get(cond_pid))
-                archive.writestr(key + (f".{i+1}" if i else "") + ".board", blob)
+                mode, title = meta.get(info_pid, (255, ""))
+                blob = encode_board(field, lv, ent_mb, mode, conds.get(cond_pid))
+                fname = key + (f".{i+1}" if i else "") + ".board"
+                archive.writestr(fname, blob)
                 hdr = HEADER.unpack_from(blob, 0)
                 totals[0] += hdr[1]
                 totals[1] += hdr[2]
@@ -487,11 +509,101 @@ def prepare(app, platform):
                 totals[3] += hdr[5]
                 totals[4] += hdr[8]
                 board_count += 1
+                is_story = key in story_order and i == 0
+                manifest_boards.append({
+                    "file": fname,
+                    "title": title or key,
+                    "mode": mode if mode in range(4) else 255,
+                    "story": is_story,
+                    "order": story_order.get(key, 100000),
+                    "tiles": hdr[1],
+                    "entities": hdr[5],
+                })
             seen.add(key)
         if not seen:
             raise ValueError("No level definitions found")
+        manifest_boards.sort(key=lambda b: (0 if b["story"] else 1, b["order"], b["file"]))
+        archive.writestr("manifest.json", json.dumps({"edition": platform, "boards": manifest_boards}, indent=2))
     temp.replace(out / "boards.zip")
     print(f"{len(seen)} bundles, {board_count} boards, {totals[0]} tiles, {totals[1]} fences, "
           f"{totals[2]} bridges, {totals[3]} entities, {totals[4]} conditions in {out}")
-    print("Local development files only. No APK. Do not distribute the extracted data.")
+    print("Local development files only. Do not distribute the extracted data.")
+    return 0
+
+
+def _android_sdk():
+    sdk = Path(os.getenv("ANDROID_HOME") or os.getenv("ANDROID_SDK_ROOT")
+               or Path(os.getenv("LOCALAPPDATA", ".")) / "Android/Sdk")
+    ver_key = lambda p: tuple(map(int, re.findall(r"\d+", p.name)))
+    bt_dirs = sorted((sdk / "build-tools").glob("*"), key=ver_key, reverse=True)
+    ext = ".bat" if sys.platform == "win32" else ""
+    exe = ".exe" if sys.platform == "win32" else ""
+    bt = next((d for d in bt_dirs if (d / f"aapt2{exe}").is_file() and (d / f"d8{ext}").is_file()
+               and (d / f"zipalign{exe}").is_file() and (d / f"apksigner{ext}").is_file()), None)
+    pl_dirs = sorted((sdk / "platforms").glob("android-*"), key=ver_key, reverse=True)
+    jar = next((d / "android.jar" for d in pl_dirs if (d / "android.jar").is_file()), None)
+    if not bt or not jar:
+        raise ValueError(f"Android SDK build-tools/platform not found under {sdk}")
+    return bt, jar, ext, exe
+
+
+def build_apk(app, platform):
+    prepare(app, platform)
+    bt, android_jar, ext, exe = _android_sdk()
+    javac = shutil.which("javac")
+    keytool = shutil.which("keytool")
+    if not javac or not keytool:
+        raise ValueError("JDK tools (javac, keytool) not found on PATH.")
+
+    out = ROOT / "work/android" / platform
+    stage = out / "apk_build"
+    if stage.exists():
+        shutil.rmtree(stage)
+    classes = stage / "classes"
+    dex_dir = stage / "dex"
+    assets_dir = stage / "assets"
+    classes.mkdir(parents=True)
+    dex_dir.mkdir(parents=True)
+    assets_dir.mkdir(parents=True)
+    shutil.copyfile(out / "boards.zip", assets_dir / "boards.zip")
+
+    java_srcs = sorted((ROOT / "android/src").rglob("*.java"))
+    subprocess.run([javac, "--release", "11", "-classpath", str(android_jar),
+                    "-d", str(classes), *map(str, java_srcs)], check=True)
+    class_files = sorted(classes.rglob("*.class"))
+    subprocess.run([str(bt / f"d8{ext}"), "--min-api", "26", "--lib", str(android_jar),
+                    "--output", str(dex_dir), *map(str, class_files)], check=True)
+
+    unaligned = stage / "unaligned.apk"
+    aligned = stage / "aligned.apk"
+    subprocess.run([str(bt / f"aapt2{exe}"), "link",
+                    "--manifest", str(ROOT / "android/AndroidManifest.xml"),
+                    "-I", str(android_jar),
+                    "-A", str(assets_dir),
+                    "-0", "zip",
+                    "-o", str(unaligned)], check=True)
+
+    # Append classes.dex (deflated) and libccrboard.so (STORED uncompressed for 16 KB ELF mmap)
+    with zipfile.ZipFile(unaligned, "a") as apk:
+        apk.write(dex_dir / "classes.dex", "classes.dex", compress_type=zipfile.ZIP_DEFLATED)
+        apk.write(out / "libccrboard.so", "lib/arm64-v8a/libccrboard.so", compress_type=zipfile.ZIP_STORED)
+
+    subprocess.run([str(bt / f"zipalign{exe}"), "-f", "-P", "16", "4",
+                    str(unaligned), str(aligned)], check=True)
+
+    keystore = ROOT / "work/android/debug.keystore"
+    if not keystore.is_file():
+        subprocess.run([keytool, "-genkeypair", "-keystore", str(keystore),
+                        "-storepass", "android", "-keypass", "android",
+                        "-alias", "androiddebugkey", "-keyalg", "RSA", "-keysize", "2048",
+                        "-validity", "10000", "-dname", "CN=ReUnited Debug,O=Local,C=US"], check=True)
+
+    apk_out = out / f"ReUnited-{platform}.apk"
+    subprocess.run([str(bt / f"apksigner{ext}"), "sign",
+                    "--ks", str(keystore), "--ks-pass", "pass:android", "--key-pass", "pass:android",
+                    "--out", str(apk_out), str(aligned)], check=True)
+    subprocess.run([str(bt / f"zipalign{exe}"), "-c", "-P", "16", "4", str(apk_out)], check=True)
+    subprocess.run([str(bt / f"apksigner{ext}"), "verify", "--verbose", str(apk_out)], check=True)
+    print(f"Built signed 16KB-aligned APK: {apk_out} ({apk_out.stat().st_size} bytes)")
+    print("Local private build only. Do not distribute. Not installed to any device.")
     return 0

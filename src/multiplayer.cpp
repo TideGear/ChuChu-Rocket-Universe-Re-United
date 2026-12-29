@@ -106,7 +106,7 @@ struct Reader {
 };
 
 // ---------------------------------------------------------------- the owner's rules
-struct Bonus { u64 kind; float low, high; bool enabled, pause; std::vector<std::pair<u64, std::vector<float>>> odds; };
+struct Bonus { u32 kind; float low, high; bool enabled, pause; std::vector<std::pair<u64, std::vector<float>>> odds; };
 struct Rules { std::map<u64, std::vector<string>> packs; std::vector<Bonus> bonuses; u64 seconds = 0, memory = 0; float spin = 0; string tag; } g_rules;
 bool load_rules() {
   wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH); std::wstring path = exe; path = path.substr(0, path.rfind(L'.')) + L"_Data\\StreamingAssets\\Game Definitions\\game_definitions.bytes";
@@ -115,7 +115,7 @@ bool load_rules() {
   try {
     auto m = Reader{d}.message("Definitions");
     for (auto& p : m[0].a) { auto& v = g_rules.packs[p.a[2].n]; for (auto& l : p.a[0].a) v.push_back(l.a[0].s); }
-    for (auto& x : m[1].a) { Bonus o{x.a[0].n, x.a[1].f, x.a[2].f, x.a[3].set, x.a[4].set, {}}; for (auto& r : x.a[6].a) { std::vector<float> w; for (auto& e : r.a[1].a) w.push_back(e.f); if (w.size() < 4) throw Bad{"bonus odds"}; o.odds.push_back({r.a[0].n, w}); } if (o.odds.empty()) throw Bad{"bonus odds"}; g_rules.bonuses.push_back(o); }
+    for (auto& x : m[1].a) { Bonus o{(u32)x.a[0].n, x.a[1].f, x.a[2].f, x.a[3].set, x.a[4].set, {}}; for (auto& r : x.a[6].a) { std::vector<float> w; for (auto& e : r.a[1].a) w.push_back(e.f); if (w.size() < 4) throw Bad{"bonus odds"}; o.odds.push_back({r.a[0].n, w}); } if (o.odds.empty()) throw Bad{"bonus odds"}; g_rules.bonuses.push_back(o); }
     auto& r = m[2].a; g_rules.seconds = r.at(2).n; g_rules.spin = r.at(3).f; g_rules.memory = r.at(4).n;
     for (auto& [i, v] : g_rules.packs) if (v.empty()) throw Bad{"empty map pack"};
     if (g_rules.packs.empty() || !g_rules.seconds) throw Bad{"no maps"};
@@ -146,7 +146,7 @@ struct Lobby {
   enum { Open, Loading, Playing, Scoring, Finished } state = Open;
   string code; bool quick; std::map<int, Conn*> clients; std::map<int, Player> players; std::vector<Team> teams; u64 pack = 0, wins = 1; bool cpus = true;
   int host = 0; u64 round = 0; Clock autostart = 0; std::set<int> ready; std::map<u64, u64> won; std::map<int, std::map<u64, u64>> scores;
-  std::map<s64, std::vector<V>> commands, bonuses; std::vector<u64> recent; s64 blocked = 0, frame = -1; u64 start = 0, end = 0; Clock clock = 0;
+  std::map<s64, std::vector<V>> commands, bonuses; std::vector<u32> recent; s64 blocked = 0, frame = -1; u64 start = 0, end = 0; Clock clock = 0;
   Lobby(string c, bool q) : code(std::move(c)), quick(q), pack(g_rules.packs.begin()->first) { for (u64 i = 0; i < 4; i++) teams.push_back({i, {}, 1}); }
   void broadcast(const char* name, const std::vector<V>& f) { string p = packet(name, f); for (auto& [i, c] : clients) ws_send(c, p); }
   V settings() const { return A({U(pack), U(wins), B(cpus)}); }
@@ -200,14 +200,25 @@ struct Lobby {
   }
   // Every simulator sees the pink mouse. Schedule one common roulette on the next unsent frame, never retroactively on the reported one.
   void activate(u64 team, const std::vector<V>& s, s64 target) {
-    s64 f = frame + 1; if (target < blocked || s.empty() || team > 3) return; u64 mine = 0; for (auto& x : s) if (x.a[0].n == team) mine = x.a[1].n;
+    s64 f = frame + 1;
+    if (target < blocked || s.empty() || team > 3) {
+      rt_log("lobby: bonus refused (target=%lld blocked=%lld scores=%zu team=%llu)", target, blocked, s.size(), team);
+      return;
+    }
+    u64 mine = 0; for (auto& x : s) if (x.a[0].n == team) mine = x.a[1].n;
     size_t rank = std::min<size_t>(3, std::count_if(s.begin(), s.end(), [&](auto& x) { return x.a[1].n > mine; })); double left = (end - start) / 1000. - (double)f / kFps;
     std::vector<const Bonus*> pick; std::vector<double> w;
     for (auto& b : g_rules.bonuses) if (b.enabled && !std::count(recent.begin(), recent.end(), b.kind)) { auto* row = &b.odds[0]; bool any = false; for (auto& o : b.odds) if (o.first >= left && (!any || o.first < row->first)) row = &o, any = true; pick.push_back(&b); w.push_back(row->second[rank]); }
-    double sum = 0; for (double x : w) sum += x; if (!(sum > 0)) return; const Bonus& b = *pick[std::discrete_distribution<int>(w.begin(), w.end())(rng())];
+    double sum = 0; for (double x : w) sum += x;
+    if (!(sum > 0)) {
+      rt_log("lobby: bonus refused (no odds)");
+      return;
+    }
+    const Bonus& b = *pick[std::discrete_distribution<int>(w.begin(), w.end())(rng())];
     recent.push_back(b.kind); while (recent.size() > g_rules.memory) recent.erase(recent.begin());
     u64 spin = llround(60 * g_rules.spin), effect = llround(60 * std::uniform_real_distribution<double>(b.low, std::max(b.low, b.high))(rng()));
     end += llround((spin + (b.pause ? effect : 0)) * 1000 / 60.); blocked = f + (s64)(spin + effect) / kSteps; bonuses[f] = {A({U(team), U(b.kind), U(f), U(spin), U(effect), B(b.pause), U(end)})};
+    rt_log("lobby: bonus %d (0x%08x) team %llu frame %lld spin %llu effect %llu", (int)b.kind, b.kind, team, f, spin, effect);
   }
   void receive(int i, const string& name, std::vector<V> f) {
     if (state == Open && i == host) {

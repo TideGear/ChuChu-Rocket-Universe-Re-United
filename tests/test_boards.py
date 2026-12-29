@@ -14,9 +14,10 @@ DLL = WORK / "t/board.dll"
 DLL.parent.mkdir(parents=True, exist_ok=True)
 COMPILER = next((WORK / "llvm").glob("*/bin/clang++.exe"))
 
-# 1. Compile src/board.cpp for Windows host (same source compiled for ARM64 Android in libccrboard.so)
+# 1. Compile src/board.cpp + src/touch.cpp + src/portable_lan.cpp for Windows host (same sources compiled for ARM64 Android in libccrboard.so)
 subprocess.run([COMPILER, "-std=c++20", "-shared", "-O2", "-static",
-                ROOT / "src/board.cpp", "-o", DLL], check=True)
+                ROOT / "src/board.cpp", ROOT / "src/touch.cpp", ROOT / "src/portable_lan.cpp",
+                "-lws2_32", "-o", DLL], check=True)
 lib = c.CDLL(str(DLL))
 
 
@@ -162,7 +163,8 @@ for path in archives:
 
     totals = [0, 0, 0, 0, 0]
     with zipfile.ZipFile(path) as z:
-        for name in z.namelist():
+        board_files = [n for n in z.namelist() if n.endswith(".board")]
+        for name in board_files:
             data = z.read(name)
             assert lib.ccr_board_info(data, len(data), c.byref(hdr)), name
             assert hdr.magic == b"CCR2"
@@ -218,7 +220,7 @@ for path in archives:
             assert got == tid, f"{platform} touch pick mismatch: expected {tid} at ({tx.value:.1f},{ty.value:.1f}), got {got}"
             picked_ok += 1
         assert picked_ok == 35, picked_ok
-        print(f"{platform}: {len(z.namelist())} boards, {totals[0]} tiles, {totals[1]} fences, "
+        print(f"{platform}: {len(board_files)} boards, {totals[0]} tiles, {totals[1]} fences, "
               f"{totals[2]} bridges, {totals[3]} entities, {totals[4]} conditions, "
               f"render+touch({picked_ok}/{picked_ok}) passed")
 
