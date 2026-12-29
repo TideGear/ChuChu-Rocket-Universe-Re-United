@@ -184,10 +184,10 @@ public class UnityPlayerActivity extends Activity implements IUnityPlayerLifecyc
 
                 new AlertDialog.Builder(act)
                         .setTitle("Dedicated Server")
-                        .setMessage("Enter server IP or hostname (default port 27890). Tap Use Local for LAN / P2P Online.")
+                        .setMessage("Enter server IP or hostname (default port 27890). Tap Clear Server for built-in LAN / Online P2P.")
                         .setView(input)
                         .setPositiveButton("Save", (d, w) -> nativeSetDedicatedServer(input.getText().toString()))
-                        .setNeutralButton("Use Local", (d, w) -> nativeSetDedicatedServer(""))
+                        .setNeutralButton("Clear Server", (d, w) -> nativeSetDedicatedServer(""))
                         .setNegativeButton("Cancel", null)
                         .show();
             } catch (Throwable t) {

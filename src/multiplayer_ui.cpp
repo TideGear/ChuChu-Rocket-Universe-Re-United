@@ -91,7 +91,7 @@ SV void clicked_paste(Obj, void*) {
     if (!mp_set_server(clip)) return say("Invalid server", "Copy a server address (host or host:port), then press Paste.");
     g_server_typing = false; g_join_online = false; g_join_dirty = true; g_server_dirty = true;
     std::string s = mp_get_server();
-    return say(s.empty() ? "Local mode" : "Server saved", s.empty() ? "Exit and re-enter Multiplayer for LAN / P2P." : ("Saved " + s + ". Exit and re-enter Multiplayer to connect.").c_str());
+    return say(s.empty() ? "Built-in P2P" : "Server saved", s.empty() ? "Using built-in LAN / Online P2P." : ("Dedicated server set to " + s + ".").c_str());
   }
   submit_invite(from_clipboard());
 }
@@ -191,7 +191,7 @@ void mp_ui_tick() {
         else if (ch == '\n' || ch == '\r') {
           if (mp_set_server(g_server_typed)) {
             std::string ns = mp_get_server(); g_server_typing = false; g_join_online = false; g_join_dirty = true; g_server_dirty = true;
-            say(ns.empty() ? "Local mode" : "Server saved", ns.empty() ? "Exit and re-enter Multiplayer for LAN / P2P." : ("Saved " + ns + ". Exit and re-enter Multiplayer to connect.").c_str());
+            say(ns.empty() ? "Built-in P2P" : "Server saved", ns.empty() ? "Using built-in LAN / Online P2P." : ("Dedicated server set to " + ns + ".").c_str());
           } else {
             say("Invalid server", "Use host or host:port, or leave empty for Local.");
           }

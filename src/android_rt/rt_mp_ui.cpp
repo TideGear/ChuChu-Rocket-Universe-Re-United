@@ -856,9 +856,9 @@ void rt_mp_ui_tick() {
     if (mp_set_server(pending_srv)) {
       std::string s = mp_get_server();
       if (s.empty()) {
-        rt_android_toast("Switched to Local (LAN/P2P) — exit & re-enter Multiplayer");
+        rt_android_toast("Cleared server — using built-in LAN / Online P2P");
       } else {
-        rt_android_toast(("Server saved: " + s + " — exit & re-enter Multiplayer").c_str());
+        rt_android_toast(("Dedicated server: " + s).c_str());
       }
       g_join_online = false;
       g_join_dirty = true;

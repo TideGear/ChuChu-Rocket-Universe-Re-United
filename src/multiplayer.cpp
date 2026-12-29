@@ -1741,6 +1741,23 @@ void start_search(Conn* c, const string& code, bool quick, const string& body, c
   g_search.push_back(std::move(q));
 }
 
+bool resolve_server_remote(const string& hostport, Remote& out) {
+  size_t col = hostport.rfind(':');
+  if (col == string::npos || col == 0 || col + 1 >= hostport.size()) return false;
+  string host = hostport.substr(0, col);
+  string port_str = hostport.substr(col + 1);
+  if (host.size() >= 2 && host.front() == '[' && host.back() == ']') host = host.substr(1, host.size() - 2);
+  addrinfo hints{};
+  hints.ai_family = AF_INET;
+  hints.ai_socktype = SOCK_STREAM;
+  addrinfo* res = nullptr;
+  if (getaddrinfo(host.c_str(), port_str.c_str(), &hints, &res) != 0 || !res) return false;
+  out.to = *(const sockaddr_in*)res->ai_addr;
+  out.key.clear();
+  freeaddrinfo(res);
+  return true;
+}
+
 void handle_request(Conn* c, const string& path, const string& body, const string& tag, const string& player_name = "") {
   if (c->local || g_dedicated) {
     if (g_dedicated && !tag.empty() && tag != g_rules.tag) {
@@ -1748,9 +1765,7 @@ void handle_request(Conn* c, const string& path, const string& body, const strin
       return reply(c, refuse(No::Now));
     }
     if (path == "/") {
-      string target = !g_dedicated ? mp_get_server() : "";
-      if (target.empty()) target = url_base_for(c);
-      return reply(c, "{\"code\":0,\"server\":\"http://" + target + "/\"}", "application/json");
+      return reply(c, "{\"code\":0,\"server\":\"http://" + url_base_for(c) + "/\"}", "application/json");
     }
     if (path == "/clientAuth/login") {
       string tok = hex(random_bytes(8));
@@ -1762,6 +1777,20 @@ void handle_request(Conn* c, const string& path, const string& body, const strin
       return reply(c, encode("LoginResult", {V{}, S(tok)}));
     }
     if (path == "/matchmaking/cancel") return reply(c, "\x7f");
+    if (c->local && !g_dedicated && (path == "/gameLobby/create" || path == "/gameLobby/join" || path == "/matchmaking/match")) {
+      string srv = mp_get_server();
+      if (!srv.empty()) {
+        Remote to;
+        if (!resolve_server_remote(srv, to)) {
+          rt_log("multiplayer: cannot resolve dedicated server %s", srv.c_str());
+          return reply(c, refuse(No::Now));
+        }
+        c->k = K::Wait;
+        c->until = now() + 10000;
+        fetch(c, to, path, body, player_name);
+        return;
+      }
+    }
     if (path == "/gameLobby/create") {
       auto r = make_room(false);
       return reply(c, r ? admit(r, false, c, player_name) : refuse(No::Now));
@@ -1809,7 +1838,11 @@ void fetched(Conn* u) {
       if (g_tunnels.size() > 32) g_tunnels.clear();
       g_tunnels[id] = u->to;
       f[url] = S("ws://127.0.0.1:" + std::to_string(g_port) + id);
-      rt_log("multiplayer: joining %s", u->to.key.empty() ? "on the local network" : "over the internet");
+      if (!mp_get_server().empty() && u->to.key.empty()) {
+        rt_log("multiplayer: routing via dedicated server %s", mp_get_server().c_str());
+      } else {
+        rt_log("multiplayer: joining %s", u->to.key.empty() ? "on the local network" : "over the internet");
+      }
     }
     out = encode(quick ? "MatchResult" : "LobbyResult", f);
   } catch (const Bad& e) {
@@ -2312,7 +2345,7 @@ uint16_t mp_start_with_defs(const char* defs_path, uint16_t gate_port) {
 }
 
 uint16_t mp_start() {
-#if defined(_WIN32) && !defined(CCR_STANDALONE_MP)
+#if defined(_WIN32) && !defined(CCR_STANDALONE_MP) && !defined(CCR_TEST)
   if (mp_get_server().empty()) {
     if (const char* env = getenv("CCR_SAVE_DIR"); env && *env) {
       mp_set_save_dir(env);
