@@ -27,12 +27,18 @@ The four letters alone are not enough online. The invite also holds the host's i
 | "That game code was incorrect" on the same network | Check that both PCs are on the same network, that guest Wi-Fi is not separating them and that Windows treats the network as private. |
 | "Cannot join this game currently" | The match has already started, the host left, or the two game copies have different rules. |
 
-If the host quits the game, the lobby ends for everyone.
+If the host quits the game unexpectedly, guests receive a "Host left" notice and return to the join screen.
+
+## Custom player name
+
+By default, other players see your OS username (or `Player`). To choose a custom multiplayer name (up to 24 characters; `,` and `|` are stripped), either:
+
+- Create a text file named `player_name.txt` in your save directory (`%USERPROFILE%\AppData\LocalLow\SEGA\ChuChu Rocket! Universe\` on Windows, or app `files/` on Android) containing the name, or
+- Set the `CCR_PLAYER_NAME` environment variable before launching.
 
 ## Privacy and safety
 
 - No account and no central server. The host's PC runs the lobby.
-- Other players see "Guest 1", "Guest 2" and so on, never your Windows name.
 - Port 27890 is open only while you have a lobby and accepts only private network addresses. Port 27891 is open only while the switch is on ONLINE. The router entry is removed when you leave and expires by itself within an hour if the game stops unexpectedly, unless the router supports only permanent entries.
 - Online guests must prove they hold the key before the host reads anything else from them.
 - Game traffic is not encrypted. It contains arrows, scores and the names above.
@@ -46,7 +52,7 @@ If the host quits the game, the lobby ends for everyone.
 
 ## Verified
 
-On one PC with two copies of the game: LAN join by a typed code, an online invite through the simulated router, a wrong code, matches with CPU players to the final results, return to the lobby, leaving and creating again, and the host quitting. The new buttons work with mouse, keyboard and a simulated controller stick (the D-pad did not move the selection on this page). The screens were checked in English, Japanese and Russian.
+On one PC with two copies of the game: LAN join by a typed code, an online invite through the simulated router, a wrong code, matches with CPU players to the final results, return to the lobby, leaving and creating again, and the host quitting. The new buttons work with mouse, keyboard and a simulated controller (both left stick and D-pad). The screens were checked in English, Japanese and Russian.
 
 **Not tested:** two physical PCs, a real router, the real internet, four human players.
 

@@ -40,9 +40,9 @@ Supply your own `game_definitions.bytes` locally (`StreamingAssets/Game Definiti
 
 - **Windows:** set `CCR_LAN=<server-ip>` before launching (or `CCR_LAN=host:port` if using a custom setup).
 - **Linux:** `bash tools/play_linux.sh --lan <server-ip>`
-- **macOS:** `CCR_LAN=<server-ip> open "Chu Chu Rocket Universe Re-United.app"` (runtime `mmap` interpose overrides the gatekeeper URL in memory; or pass `--lan-host http://<host>:<port>` to `tools/patch_macos.py`).
+- **macOS:** `CCR_LAN=<server-ip> open "Chu Chu Rocket Universe Re-United.app"` (runtime `mmap` interpose overrides the gatekeeper URL in memory; or pass `--lan-host http://<host>:<port>` to `tools/patch_macos.py`). Also supports `CCR_INVITE=<invite-code>` when using embedded mode to pre-register an online invite from a Windows/Linux host.
 - **Android:** pass `--lan-host http://<host>:<port>` when building with `tools/build_android_relink.py` (default `http://127.0.0.1:27890` uses the embedded in-process server).
-- **iOS:** pass `--lan-host http://<host>:<port>` when staging with `tools/patch_ios.py` (default `http://127.0.0.1:27890` uses the embedded in-process server).
+- **iOS:** pass `--lan-host http://<host>:<port>` when staging with `tools/patch_ios.py` (default `http://127.0.0.1:27890` uses the embedded in-process server). Also supports `CCR_INVITE=<invite-code>` when using embedded mode.
 
 ### Running on Linux (`systemd`)
 

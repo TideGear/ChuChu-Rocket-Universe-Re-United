@@ -207,13 +207,19 @@ class DedicatedServerTest(unittest.TestCase):
         return port, proc, logs
 
     def _run_match(self, port: int, host_scores, guest_scores):
-        login_res = Reader(http_post(port, "/clientAuth/login")).message("LoginResult")
+        from lan_protocol import varint
+        nb = b"T:ServerHost"
+        ident = varint(0) + varint(len(nb) + 1) + nb
+        login_req = varint(0) + varint(len(ident)) + ident
+        login_res = Reader(http_post(port, "/clientAuth/login", login_req)).message("LoginResult")
         self.assertFalse(login_res[0])
-        create_res = Reader(http_post(port, "/gameLobby/create")).message("LobbyResult")
+        h_auth = {"Authorization": f"Bearer {login_res[1]}"}
+        create_res = Reader(http_post(port, "/gameLobby/create", headers=h_auth)).message("LobbyResult")
         self.assertFalse(create_res[0])
         _, h_url, h_tkt, code = create_res
         self.assertEqual(h_url, f"ws://127.0.0.1:{port}/battle")
         host = WsClient(port, h_url, h_tkt, code)
+        self.assertEqual(host.details[2][0][1], "T:ServerHost")
         self.addCleanup(host.close)
 
         join_req = encode("JoinRequest", [], code)

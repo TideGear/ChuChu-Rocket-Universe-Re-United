@@ -88,6 +88,7 @@ extern "C" __declspec(dllexport) SV void ccr_lobby_share(Obj sheet, int, void*) 
 }
 
 void mp_ui_tick() {
+  if (mp_take_host_left()) say("Host left", "The host closed the lobby.");
   Obj page = g_lobby.get(); if (!page) return; if (g_decorate) { g_decorate = false; decorate(page); }
   bool host = flag(page, kIsHost); for (Held* h : {&g_pill, &g_share}) if (Obj t = h->get()) { Obj go = go_of(t); if ((bool)unbox<u8>(call(go, "get_activeSelf")) != host) show(go, host); }
   MpOnline s = mp_state(); if (s == g_shown) return; g_shown = s; if (Obj p = g_pill.get()) draw_pill(p, online(s));

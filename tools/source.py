@@ -131,7 +131,7 @@ def inspect_source(path):
             report["linux"] = (
                 "supported (Wine/Proton + DXVK via Windows x64 build)" if reason == "supported" else reason
             )
-            report["android_relink"] = "requires iOS 1.3.0 ARM64 copy (use --portable-apk for Mac portable engine)"
+            report["android_relink"] = "requires iOS 1.3.0 ARM64 copy"
             report["ios"] = "requires iOS 1.3.0 copy"
         else:
             fw = read("Frameworks/UnityFramework.framework/UnityFramework", 128 << 20)

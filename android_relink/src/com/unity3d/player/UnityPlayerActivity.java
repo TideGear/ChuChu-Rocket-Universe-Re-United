@@ -22,7 +22,7 @@ public class UnityPlayerActivity extends Activity implements IUnityPlayerLifecyc
         System.loadLibrary("ccr_android_rt");
     }
 
-    private static native void nativeInitReUnited(String defsPath);
+    private static native void nativeInitReUnited(String defsPath, String saveDir);
 
     protected UnityPlayer mUnityPlayer;
 
@@ -41,7 +41,7 @@ public class UnityPlayerActivity extends Activity implements IUnityPlayerLifecyc
             }
         }
         if (defsFile.isFile() && defsFile.length() > 0) {
-            nativeInitReUnited(defsFile.getAbsolutePath());
+            nativeInitReUnited(defsFile.getAbsolutePath(), getFilesDir().getAbsolutePath());
         }
         mUnityPlayer = new UnityPlayer(this, this);
         setContentView(mUnityPlayer);

@@ -1,11 +1,11 @@
 # Build matrix and next milestones
 
-Use one owner's copy. Option 1 (native binary relinking / native patching per architecture, closest to the original game with full visuals, audio, and UI) is the primary path for every platform. The earlier Phase 1–3 portable C++ runtime (`src/board.cpp`, `src/touch.cpp`, `src/portable_lan.cpp`, `android/`, `ios/`) remains intact alongside Option 1 (`--boards` / `--portable-apk`).
+Use one owner's copy. Option 1 (native binary relinking / native patching per architecture, closest to the original game with full visuals, audio, and UI) is the path for every platform.
 
-| Target | Primary Option 1 path (native game engine) | Source copy | Current status |
+| Target | Option 1 path (native game engine) | Source copy | Current status |
 |---|---|---|---|
 | Windows x64 | Static relink of Mac 1.2.1 `GameAssembly.dylib` -> `GameAssembly.dll` inside Unity `2018.4.7f1` Windows player (`work/game/`) | Mac 1.2.1 `.app` / `.dmg` | Playable at native 3840x2160, original Mac controls, UFO roulette fixed, achievements, in-game LAN/online multiplayer, cut levels |
-| Android ARM64 | Static relink of iOS 1.3.0 `UnityFramework` -> `libil2cpp.so` + `libccr_android_rt.so` inside Unity `2020.3.12f1` Android player (`work/android_relink/ReUnited-Android-Real.apk`) | iOS 1.3.0 `.ipa` / `.app` | Signed 16 KB-aligned APK built (633.9 MB, v2+v3); 225/225 `il2cpp_*`, 2,164/2,164 `glslc`-validated GLES3 shader stages, 99 PVRTC->RGBA32 textures verified. Host-verified; on-device run pending authorization (phone untouched) |
+| Android ARM64 | Static relink of iOS 1.3.0 `UnityFramework` -> `libil2cpp.so` + `libccr_android_rt.so` inside Unity `2020.3.12f1` Android player (`work/android_relink/ReUnited-Android-Real.apk`) | iOS 1.3.0 `.ipa` / `.app` | Signed 16 KB-aligned APK built (v2+v3); 225/225 `il2cpp_*`, 2,164/2,164 `glslc`-validated GLES3 shader stages, 99 PVRTC->RGBA32 textures, offline `achievements.json`, and embedded multiplayer verified. Host-verified; on-device run pending authorization (phone untouched) |
 | macOS | Native `.app` patcher (`tools/patch_macos.py`) + `x86_64` companion dylib (`src/macos/reunited_mac.cpp`, `src/macos/build_macos.sh`) | Mac 1.2.1 `.app` / `.dmg` | Staged and host-verified (`work/macos/`); preserves native Metal & Mac controls (Intel + Apple Silicon via Rosetta 2). Requires a Mac to compile `libReUnitedMac.dylib` and ad-hoc sign |
 | iOS | Native `.ipa`/`.app` patcher (`tools/patch_ios.py`) + ARM64 companion framework (`src/ios/reunited_ios.cpp`, `src/ios/build_ios.sh`) | iOS 1.3.0 `.ipa` / `.app` | Staged and host-verified (`work/ios/`); preserves native Metal & iOS touch controls. Requires a Mac/Xcode to compile `ReUnitediOS.framework` and sign for the owner's device |
 | Linux x64 | Runs the Windows x64 Re-United build (`work/game/ChuChu.exe`) via Proton or Wine + DXVK (`tools/play_linux.sh`) | Mac 1.2.1 `.app` / `.dmg` | Helper script ready; Unity `2018.4.7f1` has no native Linux IL2CPP player (Linux IL2CPP was introduced in Unity `2019.3`) |
@@ -43,10 +43,10 @@ From the tested iOS 1.3.0 `.ipa` or `.app`:
 
 `.github/workflows/ci.yml` compiles all zero-game-file Re-United companion runtimes and tools across hosted GitHub runners (no game files, assets, `.dmg`, or `.ipa` are ever committed or uploaded):
 
-- **`apple` (`macos-latest`):** compiles `libReUnitedMac.dylib` (`x86_64`, with embedded `src/multiplayer.cpp`), `ReUnitediOS.framework` (`arm64` `iphoneos`, with embedded `src/multiplayer.cpp`), portable macOS `libccrboard.dylib`, and standalone `ccr-universe-server`. Uploads `reunited-macos-dylib`, `reunited-ios-framework`, and `reunited-server-macos`.
-- **`android` (`ubuntu-latest`):** compiles 16 KB-aligned `libccr_android_rt.so` (with embedded `src/multiplayer.cpp` + JNI `nativeInitReUnited`) and `libccrboard.so` (ARM64 API 26), checking `LOAD` alignment, zero `TEXTREL`, and JNI export. Uploads `reunited-android-arm64-rt`.
-- **`windows` (`windows-latest`):** builds portable `ccrboard.dll` and standalone `ccr-universe-server.exe`, packages tools-only `ReUnited-windows-x64.zip` (`tools/package.py`), runs `py_compile`, and runs `tests/test_ci_host.py`. Uploads `reunited-windows-tools` and `reunited-server-windows`.
-- **`linux-checks` (`ubuntu-latest`):** builds Linux `libccrboard.so` and standalone `ccr-universe-server`, runs `bash -n` on shell scripts, `py_compile`, and `tests/test_ci_host.py`. Uploads `reunited-server-linux`.
+- **`apple` (`macos-latest`):** compiles `libReUnitedMac.dylib` (`x86_64`, with embedded `src/multiplayer.cpp` and `CCR_INVITE`), `ReUnitediOS.framework` (`arm64` `iphoneos`, with embedded `src/multiplayer.cpp` and `CCR_INVITE`), and standalone `ccr-universe-server`. Uploads `reunited-macos-dylib`, `reunited-ios-framework`, and `reunited-server-macos`.
+- **`android` (`ubuntu-latest`):** compiles 16 KB-aligned `libccr_android_rt.so` (with embedded `src/multiplayer.cpp`, offline `achievements.json`, and JNI `nativeInitReUnited`), checking `LOAD` alignment, zero `TEXTREL`, and JNI export. Uploads `reunited-android-arm64-rt`.
+- **`windows` (`windows-latest`):** builds standalone `ccr-universe-server.exe`, packages tools-only `ReUnited-windows-x64.zip` (`tools/package.py`), runs `py_compile`, and runs `tests/test_ci_host.py`. Uploads `reunited-windows-tools` and `reunited-server-windows`.
+- **`linux-checks` (`ubuntu-latest`):** builds standalone `ccr-universe-server`, runs `bash -n` on shell scripts, `py_compile`, and `tests/test_ci_host.py`. Uploads `reunited-server-linux`.
 
 See [docs/hosting.md](hosting.md) for cross-platform LAN hosting, standalone `ccr-universe-server` (Windows/Linux/macOS, solves CGNAT and host disconnects), UPnP + NAT-PMP, canonical Mac `1.2.1` <-> iOS `1.3.0` rules tags, and `BattleScores` desync logging.
 
@@ -58,14 +58,3 @@ python tools/build.py ios   "D:\Games\ChuChu_1.3.0.ipa" --framework "path\to\ReU
 ```
 
 You can also place downloaded binaries at `work/ci/libReUnitedMac.dylib` or `work/ci/ReUnitediOS.framework/` to be picked up automatically. On macOS, run `codesign --force --deep --sign - "<staged.app>"`. On iOS, sideload-sign the generated unsigned `work/ios/ReUnited-iOS-Native.ipa` with your own Apple ID (Xcode, Sideloadly, AltStore, or SideStore).
-
-## Portable C++ runtime (`--boards` / `--portable-apk`)
-
-The earlier standalone portable C++20 runtime (`src/board.cpp`, `src/touch.cpp`, `src/portable_lan.cpp`, `CMakeLists.txt`, `android/`, `ios/`) remains available for owners who want the lightweight tile-graph viewer/simulator from either a Mac or iOS copy alone:
-
-```bat
-python tools/build.py android "D:\Games\My Copy.app" --portable-apk
-python tools/build.py android "D:\Games\My Copy.ipa" --portable-apk
-```
-
-Host validation in `tests/test_boards.py`, `tests/test_touch.py`, and `tests/test_portable_lan.py` checks all 710 Mac/iOS `"CCR2"` boards, smooth rendering, touch picking, movement parity, audio synth, and 2-client WebSocket LAN play. No device or installation is involved.

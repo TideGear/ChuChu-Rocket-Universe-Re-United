@@ -30,6 +30,10 @@ __attribute__((constructor)) void reunited_ios_init() {
     if (!defs.empty()) {
       uint16_t port = mp_start_with_defs(defs.c_str(), 27890);
       fprintf(stderr, "[ReUnitediOS] Embedded multiplayer server started on 127.0.0.1:%u\n", (unsigned)port);
+      if (const char* inv = getenv("CCR_INVITE"); inv && *inv) {
+        std::string code = mp_accept(inv);
+        fprintf(stderr, "[ReUnitediOS] CCR_INVITE %s\n", code.empty() ? "invalid" : ("accepted: " + code).c_str());
+      }
     }
   }
   fprintf(stderr, "[ReUnitediOS] Loaded native iOS companion framework (CCR_LAN=%s)\n",

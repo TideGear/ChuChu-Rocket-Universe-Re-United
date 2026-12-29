@@ -103,7 +103,7 @@ class PC:
 
     def ask(self, line):
         self.p.stdin.write(line + "\n")
-        return self.q.get(timeout=5).partition(" ")[2] if line.split()[0] in ("state", "invite", "accept") else None
+        return self.q.get(timeout=5).partition(" ")[2] if line.split()[0] in ("state", "invite", "accept", "host_left") else None
 
     def until(self, state, limit=8):
         stop = time.time() + limit
@@ -113,21 +113,31 @@ class PC:
             time.sleep(0.05)
         raise AssertionError(f"state {s}, wanted {state}: {self.log}")
 
-    def post(self, path, body=b""):
+    def post(self, path, body=b"", headers=None):
+        extra = "".join(f"{k}: {v}\r\n" for k, v in (headers or {}).items())
         with socket.create_connection(("127.0.0.1", self.port), 5) as s:
             s.settimeout(12)
-            s.sendall(f"POST {path} HTTP/1.1\r\nHost: x\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+            s.sendall(f"POST {path} HTTP/1.1\r\nHost: x\r\n{extra}Content-Length: {len(body)}\r\n\r\n".encode() + body)
             data = b""
             while chunk := s.recv(4096):
                 data += chunk
         return data.split(b"\r\n\r\n", 1)[1]
 
-    def create(self):
-        _, url, token, code = Reader(self.post("/gameLobby/create")).message("LobbyResult")
+    def login(self, player_name):
+        from lan_protocol import varint
+        nb = player_name.encode()
+        ident = varint(0) + varint(len(nb) + 1) + nb
+        body = varint(0) + varint(len(ident)) + ident
+        err, tok, _ = Reader(self.post("/clientAuth/login", body)).message("LoginResult")
+        assert not err, err
+        return tok
+
+    def create(self, headers=None):
+        _, url, token, code = Reader(self.post("/gameLobby/create", headers=headers)).message("LobbyResult")
         return Player(self, url, token, code)
 
-    def join(self, code):
-        error, url, token, code = Reader(self.post("/gameLobby/join", encode("JoinRequest", [], code))).message("LobbyResult")
+    def join(self, code, headers=None):
+        error, url, token, code = Reader(self.post("/gameLobby/join", encode("JoinRequest", [], code), headers=headers)).message("LobbyResult")
         self.error = error and error[4]                                          # the game's text for it
         return None if error else Player(self, url, token, code)
 
@@ -238,6 +248,26 @@ class Multiplayer(unittest.TestCase):
         host = self.pc().create()
         self.assertEqual(host.details[1:3], [[0, 1, True], [[0, "Player 1", 1, True, ["1234"], False]]])
         self.assertEqual([t[2] for t in host.details[3]], [1] * 4)
+
+    def test_custom_player_names(self):
+        host_pc, guest_pc = self.pc(), self.pc()
+        h_tok = host_pc.login("T:Alice")
+        g_tok = guest_pc.login("T:Bob")
+        host = host_pc.create(headers={"Authorization": f"Bearer {h_tok}"})
+        guest = guest_pc.join(host.code, headers={"Authorization": f"Bearer {g_tok}"})
+        self.assertEqual([p[1] for p in host.details[2]], ["T:Alice"])
+        self.assertEqual([p[1] for p in guest.details[2]], ["T:Alice", "T:Bob"])
+
+    def test_host_left_notice(self):
+        host_pc, guest_pc = self.pc(), self.pc()
+        host = host_pc.create()
+        guest = guest_pc.join(host.code)
+        self.assertIsNotNone(guest)
+        host_pc.close()
+        op, payload = guest.next()
+        self.assertEqual((op, payload), (8, b"\x0f\xa0"))
+        self.assertEqual(guest_pc.ask("host_left"), "1")
+        self.assertEqual(guest_pc.ask("host_left"), "0")
 
     def test_lan_match(self):
         host = self.pc().create()

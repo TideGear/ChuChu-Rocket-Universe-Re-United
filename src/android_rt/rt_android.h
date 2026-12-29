@@ -53,6 +53,7 @@ extern const CcrAndroidHeader* g_hdr;
 void rt_log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 void* rt_img_export(const char* name);
 void rt_install_plugins(uint8_t* img_base, const CcrAndroidHeader* hdr);
+void rt_plugins_set_save_dir(const char* dir);
 void rt_register_extra_icalls(void (*add_fn)(const char*, void*));
 void* rt_il2cpp_string_new(const char* utf8);
 void rt_il2cpp_string_to_utf8(const void* str_obj, char* out, size_t out_sz);

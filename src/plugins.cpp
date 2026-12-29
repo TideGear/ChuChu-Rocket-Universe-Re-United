@@ -9,6 +9,7 @@
 #include <string_view>
 #include <map>
 #include <mutex>
+#include <shlobj.h>
 #include <xinput.h>
 #include <math.h>
 std::string rt_lang(); std::string rt_country();
@@ -32,20 +33,93 @@ static SV float cl_gf(const char* k) { return strtof(kv(k).c_str(), nullptr); } 
 static SV int cl_gi(const char* k) { return atoi(kv(k).c_str()); } static SV void cl_si(int v, const char* k) { kvs(k, std::to_string(v)); }
 static SV int cl_gb(const char* k) { return atoi(kv(k).c_str()) != 0; } static SV void cl_sb(int v, const char* k) { kvs(k, (v & 0xff) ? "1" : "0"); }
 
-// ---------------------------------------------------------------- Game Center (local achievements; iCloud stays off)
-static SV void gc_login(const char*, void*) {} static SV void gc_names(const char*) {}
-static SV char* gc_account_id() { return dup("local"); }
+// ---------------------------------------------------------------- Game Center (local achievements & player names; iCloud stays off)
+using AcctCb = SV void (*)(const char*, const char*, const char*);
+static std::string g_acct_go;
+static AcctCb g_acct_cb = nullptr;
+
+static std::string sanitize_name(std::string s) {
+  if (s.rfind("T:", 0) == 0) s.erase(0, 2);
+  std::string out;
+  for (unsigned char ch : s) {
+    if (ch < 0x20 || ch == 0x7f || ch == ',' || ch == '|') continue;
+    out.push_back((char)ch);
+    if (out.size() >= 24) break;
+  }
+  while (!out.empty() && out.front() == ' ') out.erase(out.begin());
+  while (!out.empty() && out.back() == ' ') out.pop_back();
+  return out;
+}
+
+static std::wstring save_dir_w() {
+  if (const wchar_t* e = _wgetenv(L"CCR_TEST_SAVE"); e && *e) return e;
+  if (const wchar_t* e = _wgetenv(L"CCR_SAVE_DIR"); e && *e) return e;
+  static const GUID kLocalAppDataLow = {0xA520A1A4, 0x1780, 0x4FF6, {0xBD, 0x18, 0x16, 0x73, 0x43, 0xC5, 0xAF, 0x16}};
+  PWSTR p = nullptr;
+  if (SUCCEEDED(SHGetKnownFolderPath(kLocalAppDataLow, 0, nullptr, &p)) && p) {
+    std::wstring d = std::wstring(p) + L"\\SEGA\\ChuChu Rocket! Universe";
+    CoTaskMemFree(p);
+    return d;
+  }
+  return L".";
+}
+
+static std::string player_display_name() {
+  if (const wchar_t* env = _wgetenv(L"CCR_PLAYER_NAME"); env && *env) {
+    std::string n = sanitize_name(rt_utf8(env));
+    if (!n.empty()) return n;
+  }
+  std::wstring dir = save_dir_w();
+  while (!dir.empty() && (dir.back() == L'\\' || dir.back() == L'/')) dir.pop_back();
+  if (FILE* f = _wfopen((dir + L"\\player_name.txt").c_str(), L"rb")) {
+    char buf[128] = {};
+    size_t nr = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[nr] = '\0';
+    std::string n = sanitize_name(buf);
+    if (!n.empty()) return n;
+  }
+  wchar_t wbuf[128] = {}; DWORD n = 128;
+  if (GetUserNameW(wbuf, &n) && wbuf[0]) {
+    std::string u = sanitize_name(rt_utf8(wbuf));
+    if (!u.empty()) return u;
+  }
+  return "Player";
+}
+
+static SV void gc_login(const char* go_name, void* cb) {
+  g_acct_go = go_name ? go_name : "";
+  g_acct_cb = reinterpret_cast<AcctCb>(cb);
+}
+static SV void gc_names(const char* ids_csv) {
+  if (!ids_csv || !*ids_csv || !g_acct_cb || g_acct_go.empty()) return;
+  std::string out;
+  const char* p = ids_csv;
+  while (*p) {
+    const char* comma = strchr(p, ',');
+    std::string id(p, comma ? (size_t)(comma - p) : strlen(p));
+    if (!id.empty()) {
+      std::string disp = sanitize_name(id);
+      if (disp.empty()) disp = "Player";
+      if (!out.empty()) out += ',';
+      out += id + '|' + disp;
+    }
+    if (!comma) break;
+    p = comma + 1;
+  }
+  if (!out.empty()) g_acct_cb(g_acct_go.c_str(), "OnLoadAccountPlayerNames", out.c_str());
+}
+static SV char* gc_account_id() { return dup("T:" + player_display_name()); }
 static SV void gc_page() { ach_ui_open(); }
 static SV void gc_report(const char* id, float progress) { ach_report(id, (double)progress); }
 static SV u8 e_false() { return 0; } static SV u8 e_true() { return 1; } static SV void e_void() {} static SV void* e_null() { return nullptr; }
 static SV void* gc_user_id() {
   using StrNew = SV void* (*)(const char*);
-  return reinterpret_cast<StrNew>(img_export("_il2cpp_string_new"))("local");
+  return reinterpret_cast<StrNew>(img_export("_il2cpp_string_new"))(("T:" + player_display_name()).c_str());
 }
 static SV void* gc_user_name() {
   using StrNew = SV void* (*)(const char*);
-  wchar_t wbuf[128] = {}; DWORD n = 128;
-  std::string name = (GetUserNameW(wbuf, &n) && wbuf[0]) ? rt_utf8(wbuf) : std::string("Player");
+  std::string name = player_display_name();
   return reinterpret_cast<StrNew>(img_export("_il2cpp_string_new"))(name.c_str());
 }
 static SV void e_auth() {
@@ -136,7 +210,16 @@ static SV float pad_axis(const char* n, int i) {
   if (sscanf(n, "Joystick %d Axis %d", &j, &a) != 2 && sscanf(n, "Axis %d", &a) != 1) return 0;
   const XINPUT_GAMEPAD& g = g_pad[i].now;
   switch (a) {
-    case 1: return stick(g.sThumbLX, g.sThumbLY, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE); case 2: return stick(g.sThumbLY, g.sThumbLX, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
+    case 1: {
+      float dx = ((g.wButtons & XINPUT_GAMEPAD_DPAD_RIGHT) ? 1.f : 0.f) - ((g.wButtons & XINPUT_GAMEPAD_DPAD_LEFT) ? 1.f : 0.f);
+      float lx = stick(g.sThumbLX, g.sThumbLY, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
+      return fabsf(dx) > fabsf(lx) ? dx : lx;
+    }
+    case 2: {
+      float dy = ((g.wButtons & XINPUT_GAMEPAD_DPAD_UP) ? 1.f : 0.f) - ((g.wButtons & XINPUT_GAMEPAD_DPAD_DOWN) ? 1.f : 0.f);
+      float ly = stick(g.sThumbLY, g.sThumbLX, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
+      return fabsf(dy) > fabsf(ly) ? dy : ly;
+    }
     case 3: return stick(g.sThumbRX, g.sThumbRY, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE); case 4: return stick(g.sThumbRY, g.sThumbRX, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE);
     case 10: return g.bLeftTrigger / 255.f; case 11: return g.bRightTrigger / 255.f; case 8: case 9: case 12: case 13: case 14: case 15: return button(g, 350 + a);
   }

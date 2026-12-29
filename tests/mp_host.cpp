@@ -9,6 +9,7 @@ int main() {
   while (fgets(b, sizeof b, stdin)) {
     b[strcspn(b, "\r\n")] = 0; std::string s = b;
     if (s == "online") mp_online(true); else if (s == "offline") mp_online(false); else if (s == "state") printf("state %d\n", (int)mp_state());
+    else if (s == "host_left") printf("host_left %d\n", mp_take_host_left() ? 1 : 0);
     else if (s.rfind("invite ", 0) == 0) printf("invite %s\n", mp_invite(s.substr(7)).c_str()); else if (s.rfind("accept ", 0) == 0) printf("accept %s\n", mp_accept(s.substr(7)).c_str());
   }
 }

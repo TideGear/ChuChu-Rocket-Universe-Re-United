@@ -26,6 +26,7 @@ void mp_online(bool on);                                                    // l
 MpOnline mp_state();                                                        // Manual: forward port by hand. Blocked: router behind CGNAT/private IP
 std::string mp_invite(const std::string& code);                             // invitation token for this lobby, or "" if no public address
 std::string mp_accept(const std::string& text);                             // parse an invitation or plain 4-letter code; returns lobby code or ""
+bool mp_take_host_left();                                                   // true once when an active remote host drops unexpectedly
 
 int mp_run_dedicated(const MpServerConfig& cfg);                            // run standalone HTTP + WebSocket server until stopped
 void mp_stop_dedicated();                                                   // signal-safe stop request for mp_run_dedicated()

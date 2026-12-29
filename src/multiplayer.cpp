@@ -103,6 +103,7 @@ constexpr int kFps = 60 / kSteps;
 constexpr u32 kPlaceArrow = 0xD09CD371;  // GameModeBattle.ProcessQueue compares the gameplay id
 
 std::atomic<bool> g_dedicated_stop{false};
+std::atomic<bool> g_host_left{false};
 bool g_dedicated = false;
 MpServerConfig g_cfg;
 
@@ -654,7 +655,7 @@ struct Conn {
   string in, out, held, nonce, kind, req_host;
   Clock until = 0;
   u32 peer_ip = 0;
-  bool local = false, internet = false, finish = false, dead = false, ready = true, stream = false;
+  bool local = false, internet = false, finish = false, dead = false, ready = true, stream = false, saw_close = false;
   Conn* peer = nullptr;
   std::shared_ptr<Lobby> room;
   int index = -1;
@@ -728,8 +729,69 @@ std::map<string, std::shared_ptr<Lobby>> g_rooms;
 struct Ticket {
   std::shared_ptr<Lobby> room;
   Clock until;
+  string name;
 };
 std::map<string, Ticket> g_tickets;
+struct AuthSession {
+  string name;
+  Clock until;
+};
+std::map<string, AuthSession> g_sessions;
+
+string sanitize_player_name(const string& raw) {
+  string s = raw;
+  if (s.rfind("T:", 0) == 0) s.erase(0, 2);
+  string out;
+  out.reserve(24);
+  for (unsigned char ch : s) {
+    if (ch < 0x20 || ch == 0x7f || ch == ',' || ch == '|') continue;
+    out.push_back((char)ch);
+    if (out.size() >= 24) break;
+  }
+  while (!out.empty() && out.front() == ' ') out.erase(out.begin());
+  while (!out.empty() && out.back() == ' ') out.pop_back();
+  return out;
+}
+
+// Parse LoginRequest -> field 0 (Identity) -> field 0 (PlayerName) or field 1 (PlayerId).
+// Tolerant of unknown higher fields (e.g. Signature/Salt bytes) and empty bodies.
+string parse_login_name(const string& body) {
+  if (body.empty()) return "";
+  try {
+    Reader r{body};
+    while (r.p < r.d.size()) {
+      u64 field = r.number();
+      if (field == 0) {
+        u64 len = r.number();
+        Reader ir{r.take(len)};
+        string pname, pid;
+        while (ir.p < ir.d.size()) {
+          u64 f = ir.number();
+          if (f == 0 || f == 1 || f == 2 || f == 6) {
+            u64 sl = ir.number();
+            string sv = sl ? string(ir.take(sl - 1)) : "";
+            if (f == 0) pname = std::move(sv);
+            else if (f == 1) pid = std::move(sv);
+          } else if (f == 3) {
+            (void)ir.number();
+          } else if (f == 4 || f == 5) {
+            u64 bl = ir.number();
+            if (bl) (void)ir.take(bl - 1);
+          } else {
+            break;
+          }
+        }
+        return sanitize_player_name(!pname.empty() ? pname : pid);
+      } else if (field == 1) {
+        (void)r.number();
+      } else {
+        break;
+      }
+    }
+  } catch (const Bad&) {
+  }
+  return "";
+}
 
 string fmt_scores(const std::map<u64, u64>& m) {
   string s;
@@ -779,12 +841,14 @@ struct Lobby {
     for (auto& [a, b] : m) r.push_back(A({U(a), U(b)}));
     return A(r);
   }
-  int add(V custom, Conn* c) {
+  int add(V custom, Conn* c, const string& player_name = "") {
     int i = 0;
     while (players.count(i)) i++;
     auto t = std::find_if(teams.begin(), teams.end(), [](Team& x) { return x.members.size() < x.size; });
     if (i > 3 || t == teams.end()) throw Bad{"lobby full"};
-    Player p{(u64)i, (c ? "Player " : "CPU ") + std::to_string(i + 1), 1, i == host, std::move(custom), !c};
+    string display = !c ? ("CPU " + std::to_string(i + 1))
+                        : (!player_name.empty() ? ("T:" + player_name) : ("Player " + std::to_string(i + 1)));
+    Player p{(u64)i, std::move(display), 1, i == host, std::move(custom), !c};
     broadcast("LobbyPlayerJoin", {p.v(), U(t->id)});
     players[i] = p;
     t->members.push_back((u64)i);
@@ -1513,7 +1577,7 @@ void online_thread_fn() {
 // ---------------------------------------------------------------- requests
 struct Search {
   Conn* who;
-  string code, body, id;
+  string code, body, id, player_name;
   bool quick;
   Clock next, until;
   Sock s;
@@ -1542,14 +1606,14 @@ void reply(Conn* c, const string& body, const char* mime = "application/octet-st
   c->until = now() + 5000;
 }
 
-string make_ticket(const std::shared_ptr<Lobby>& r) {
+string make_ticket(const std::shared_ptr<Lobby>& r, const string& player_name = "") {
   string t = hex(random_bytes(12));
-  g_tickets[t] = {r, now() + 60000};
+  g_tickets[t] = {r, now() + 60000, player_name};
   return t;
 }
 
-string admit(const std::shared_ptr<Lobby>& r, bool quick, Conn* c) {
-  string t = make_ticket(r);
+string admit(const std::shared_ptr<Lobby>& r, bool quick, Conn* c, const string& player_name = "") {
+  string t = make_ticket(r, player_name);
   string url = "ws://" + url_base_for(c) + "/battle";
   return quick ? encode("MatchResult", {V{}, S(t), S(r->code), S(r->code), S(url), S(t)})
                : encode("LobbyResult", {V{}, S(url), S(t), S(r->code)});
@@ -1594,20 +1658,21 @@ Conn* dial(const Remote& to, K after, const string& req) {
   return g_conns.back().get();
 }
 
-void fetch(Conn* c, const Remote& to, const string& kind, const string& body) {
-  Conn* u = dial(to, K::Fetch,
-                 "POST " + kind + " HTTP/1.1\r\nHost: ccr\r\nX-CCR: " + g_rules.tag +
-                     "\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body);
+void fetch(Conn* c, const Remote& to, const string& kind, const string& body, const string& player_name = "") {
+  string hdrs = "POST " + kind + " HTTP/1.1\r\nHost: ccr\r\nX-CCR: " + g_rules.tag;
+  if (!player_name.empty()) hdrs += "\r\nX-CCR-Name: " + player_name;
+  hdrs += "\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
+  Conn* u = dial(to, K::Fetch, hdrs);
   if (!u) return reply(c, refuse(No::Now));
   u->peer = c;
   c->peer = u;
   u->kind = kind;
 }
 
-void start_search(Conn* c, const string& code, bool quick, const string& body) {
+void start_search(Conn* c, const string& code, bool quick, const string& body, const string& player_name = "") {
   c->k = K::Wait;
   c->until = now() + 20000;
-  Search q{c, code, body, random_bytes(8), quick, 0, now() + (quick ? 900 : 1600), kBadSock};
+  Search q{c, code, body, random_bytes(8), player_name, quick, 0, now() + (quick ? 900 : 1600), kBadSock};
   if (!quick) {
     std::lock_guard<std::mutex> l(g_sh.mu);
     auto it = g_sh.invites.find(code);
@@ -1626,7 +1691,7 @@ void start_search(Conn* c, const string& code, bool quick, const string& body) {
   g_search.push_back(std::move(q));
 }
 
-void handle_request(Conn* c, const string& path, const string& body, const string& tag) {
+void handle_request(Conn* c, const string& path, const string& body, const string& tag, const string& player_name = "") {
   if (c->local || g_dedicated) {
     if (g_dedicated && !tag.empty() && tag != g_rules.tag) {
       rt_log("multiplayer: dedicated refused a different version");
@@ -1635,19 +1700,27 @@ void handle_request(Conn* c, const string& path, const string& body, const strin
     if (path == "/") {
       return reply(c, "{\"code\":0,\"server\":\"http://" + url_base_for(c) + "/\"}", "application/json");
     }
-    if (path == "/clientAuth/login") return reply(c, encode("LoginResult", {V{}, S(hex(random_bytes(8)))}));
+    if (path == "/clientAuth/login") {
+      string tok = hex(random_bytes(8));
+      string nm = parse_login_name(body);
+      if (!nm.empty()) {
+        if (g_sessions.size() > 512) g_sessions.clear();
+        g_sessions[tok] = {nm, now() + 3600000};
+      }
+      return reply(c, encode("LoginResult", {V{}, S(tok)}));
+    }
     if (path == "/matchmaking/cancel") return reply(c, "\x7f");
     if (path == "/gameLobby/create") {
       auto r = make_room(false);
-      return reply(c, r ? admit(r, false, c) : refuse(No::Now));
+      return reply(c, r ? admit(r, false, c, player_name) : refuse(No::Now));
     }
     if (path == "/matchmaking/match") {
-      if (auto r = quick_room()) return reply(c, admit(r, true, c));
+      if (auto r = quick_room()) return reply(c, admit(r, true, c, player_name));
       if (g_dedicated) {
         auto r = make_room(true);
-        return reply(c, r ? admit(r, true, c) : refuse(No::Now));
+        return reply(c, r ? admit(r, true, c, player_name) : refuse(No::Now));
       }
-      return start_search(c, "", true, body);
+      return start_search(c, "", true, body, player_name);
     }
   } else if (tag != g_rules.tag) {
     rt_log("multiplayer: refused a different version");
@@ -1655,19 +1728,19 @@ void handle_request(Conn* c, const string& path, const string& body, const strin
   }
   if (path == "/matchmaking/match" && !c->internet) {
     auto r = quick_room();
-    return reply(c, r ? admit(r, true, c) : encode("MatchResult", {A({U(1), U(1), S("No game")})}));
+    return reply(c, r ? admit(r, true, c, player_name) : encode("MatchResult", {A({U(1), U(1), S("No game")})}));
   }
   if (path != "/gameLobby/join") throw Bad{"unknown request"};
   auto jr = Reader{body}.message("JoinRequest");
   string code = jr.size() >= 2 ? jr[1].s : "";
   auto it = g_rooms.find(code);
   if (it != g_rooms.end())
-    return reply(c, joinable(it->second) ? admit(it->second, false, c)
+    return reply(c, joinable(it->second) ? admit(it->second, false, c, player_name)
                                          : refuse(it->second->clients.size() >= 4 ? No::Full : No::Now));
   if (g_dedicated || !c->local || code.size() != 4 ||
       code.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") != string::npos)
     return reply(c, refuse(No::Code));
-  start_search(c, code, false, body);
+  start_search(c, code, false, body, player_name);
 }
 
 void fetched(Conn* u) {
@@ -1759,7 +1832,14 @@ bool parse_http(Conn* c) {
   if (c->in.size() < e + 4 + n) return false;
   string body = c->in.substr(e + 4, n);
   c->in.erase(0, e + 4 + n);
-  handle_request(c, path, body, h["x-ccr"]);
+  string pname = sanitize_player_name(h["x-ccr-name"]);
+  if (pname.empty() && h.count("authorization")) {
+    string auth = h["authorization"];
+    if (auth.size() > 7 && (auth.rfind("Bearer ", 0) == 0 || auth.rfind("bearer ", 0) == 0)) auth.erase(0, 7);
+    auto sit = g_sessions.find(auth);
+    if (sit != g_sessions.end()) pname = sit->second.name;
+  }
+  handle_request(c, path, body, h["x-ccr"], pname);
   return false;
 }
 
@@ -1804,13 +1884,14 @@ bool parse_ws(Conn* c) {
   auto it = g_tickets.find(f[0].s);
   if (it == g_tickets.end()) throw Bad{"unknown ticket"};
   auto room = it->second.room;
+  string pname = it->second.name;
   g_tickets.erase(it);
   if (room->code != f[2].s || !joinable(room)) throw Bad{"lobby closed"};
   if (f[3].a.size() > 8) throw Bad{"oversized player"};
   for (auto& x : f[3].a)
     if (x.s.size() > 64) throw Bad{"oversized player"};
   f[3].set = true;
-  c->index = room->add(f[3], c);
+  c->index = room->add(f[3], c, pname);
   c->room = room;
   return true;
 }
@@ -1852,6 +1933,7 @@ void process_data(Conn* c) {
       return;
     }
     case K::Pipe:
+      if (!c->local && c->in.size() >= 2 && (u8)c->in[0] == 0x88) c->saw_close = true;
       if (c->peer) {
         (c->peer->ready ? c->peer->out : c->peer->held) += c->in;
         c->until = c->peer->until = now() + 60000;
@@ -1871,8 +1953,14 @@ void lost(Conn* c, const char* why) {
   c->peer = nullptr;
   if (p) {
     p->peer = nullptr;
-    if (c->k == K::Pipe || c->stream) p->finish = true, p->until = now() + 3000;
-    else if (!c->local) reply(p, refuse(No::Now));
+    if (c->k == K::Pipe || c->stream) {
+      if (!c->local && p->local && !p->dead && !p->finish && !c->saw_close) {
+        ws_send(p, "\x0f\xa0", 8);  // CloseCode.LobbyKilled (4000)
+        g_host_left.store(true);
+      }
+      p->finish = true;
+      p->until = now() + 3000;
+    } else if (!c->local) reply(p, refuse(No::Now));
     else p->dead = true;
   }
 }
@@ -1967,15 +2055,15 @@ void run_searches() {
       if (n != 14 || memcmp(b, "CCR!", 4) || memcmp(b + 4, q.id.data(), 8)) continue;
       Remote r;
       r.to = addr(ntohl(a.sin_addr.s_addr), (u8)b[12] << 8 | (u8)b[13]);
-      fetch(q.who, r, q.quick ? "/matchmaking/match" : "/gameLobby/join", q.body);
+      fetch(q.who, r, q.quick ? "/matchmaking/match" : "/gameLobby/join", q.body, q.player_name);
       done = true;
     }
     if (!done && now() >= q.until) {
       done = true;
-      if (q.online) fetch(q.who, q.remote, "/gameLobby/join", q.body);
+      if (q.online) fetch(q.who, q.remote, "/gameLobby/join", q.body, q.player_name);
       else if (q.quick) {
         auto r = make_room(true);
-        reply(q.who, r ? admit(r, true, q.who) : refuse(No::Now));
+        reply(q.who, r ? admit(r, true, q.who, q.player_name) : refuse(No::Now));
       } else {
         reply(q.who, refuse(No::Code));
       }
@@ -1992,6 +2080,8 @@ void run_searches() {
 void tidy() {
   for (auto it = g_tickets.begin(); it != g_tickets.end();)
     it = it->second.until < now() ? g_tickets.erase(it) : std::next(it);
+  for (auto it = g_sessions.begin(); it != g_sessions.end();)
+    it = it->second.until < now() ? g_sessions.erase(it) : std::next(it);
   for (auto it = g_rooms.begin(); it != g_rooms.end();) {
     bool keep = !it->second->clients.empty();
     for (auto& [t, k] : g_tickets) keep |= (k.room == it->second);
@@ -2247,6 +2337,8 @@ std::string mp_accept(const std::string& text) {
   }
   return plain;
 }
+
+bool mp_take_host_left() { return g_host_left.exchange(false); }
 
 void mp_stop_dedicated() { g_dedicated_stop.store(true); }
 
