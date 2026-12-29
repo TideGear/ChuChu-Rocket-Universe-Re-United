@@ -369,6 +369,7 @@ void rt_register_extra_icalls(void (*add_fn)(const char*, void*)) {
   add_fn(GC "GameCenterPlatform::ShowDefaultAchievementBanner", reinterpret_cast<void*>(noop_void));
   add_fn(GC "GcLeaderboard::GcLeaderboard_Dispose", reinterpret_cast<void*>(noop_void));
 #undef GC
+  add_fn("UnityEngine.iOS.Device::get_generation", reinterpret_cast<void*>(ret_zero_i));
 }
 
 // -----------------------------------------------------------------------------

@@ -46,6 +46,8 @@ extern char** environ;
 // Darwin errno translation
 // -----------------------------------------------------------------------------
 static thread_local int t_darwin_errno = 0;
+static thread_local int t_last_darwin_errno = 0;
+static thread_local int t_last_linux_errno = 0;
 
 static int linux_to_darwin_errno(int e) {
   switch (e) {
@@ -84,12 +86,28 @@ static int linux_to_darwin_errno(int e) {
   }
 }
 
+static void record_linux_errno(int le) {
+  t_last_linux_errno = le;
+  t_darwin_errno = linux_to_darwin_errno(le);
+  t_last_darwin_errno = t_darwin_errno;
+}
+
 static int sync_err(int r) {
-  if (r < 0) t_darwin_errno = linux_to_darwin_errno(errno);
+  if (r < 0) record_linux_errno(errno);
   return r;
 }
+
 static int* d_error() {
-  t_darwin_errno = linux_to_darwin_errno(errno);
+  int le = errno;
+  if (le != t_last_linux_errno) {
+    // A Bionic / OS call updated Linux errno since our last sync.
+    record_linux_errno(le);
+  } else if (t_darwin_errno != t_last_darwin_errno) {
+    // Darwin code wrote to *___error() (e.g. errno = 0 before readdir/strtol).
+    errno = (t_darwin_errno == 0) ? 0 : t_darwin_errno;
+    t_last_linux_errno = errno;
+    t_last_darwin_errno = t_darwin_errno;
+  }
   return &t_darwin_errno;
 }
 
@@ -175,7 +193,7 @@ struct DarwinDir {
 static void* d_opendir(const char* path) {
   DIR* dir = opendir(path);
   if (!dir) {
-    t_darwin_errno = linux_to_darwin_errno(errno);
+    record_linux_errno(errno);
     return nullptr;
   }
   auto* dd = static_cast<DarwinDir*>(calloc(1, sizeof(DarwinDir)));
@@ -185,9 +203,17 @@ static void* d_opendir(const char* path) {
 static DarwinDirent* d_readdir(void* p) {
   if (!p) return nullptr;
   auto* dd = static_cast<DarwinDir*>(p);
+  errno = 0;
   struct dirent* e = readdir(dd->dir);
   if (!e) {
-    t_darwin_errno = linux_to_darwin_errno(errno);
+    if (errno != 0) {
+      record_linux_errno(errno);
+    } else {
+      // Clean EOF: keep errno = 0 so callers checking `errno != 0` don't see stale errors.
+      t_last_linux_errno = 0;
+      t_darwin_errno = 0;
+      t_last_darwin_errno = 0;
+    }
     return nullptr;
   }
   dd->ent.d_ino = static_cast<uint64_t>(e->d_ino);
@@ -327,7 +353,7 @@ static void* d_mmap(void* addr, size_t len, int prot, int flags, int fd, off_t o
   if (flags & 0x0010) lf |= MAP_FIXED;
   if (flags & 0x1000) lf |= MAP_ANONYMOUS;
   void* r = mmap(addr, len, prot, lf, fd, off);
-  if (r == MAP_FAILED) t_darwin_errno = linux_to_darwin_errno(errno);
+  if (r == MAP_FAILED) record_linux_errno(errno);
   return r;
 }
 static int d_getrlimit(int res, struct rlimit* rl) {
@@ -491,17 +517,17 @@ static ssize_t d_recvfrom(int fd, void* buf, size_t len, int flags, void* addr, 
   ssize_t r = recvfrom(fd, buf, len, d_to_l_msgflags(flags) & ~MSG_NOSIGNAL,
                        addr ? reinterpret_cast<struct sockaddr*>(&ss) : nullptr, addr ? &l : nullptr);
   if (r >= 0 && addr && alen) linux_to_darwin_sa(&ss, l, addr, alen);
-  if (r < 0) t_darwin_errno = linux_to_darwin_errno(errno);
+  if (r < 0) record_linux_errno(errno);
   return r;
 }
 static ssize_t d_sendmsg(int fd, const struct msghdr* msg, int flags) {
   ssize_t r = sendmsg(fd, msg, d_to_l_msgflags(flags));
-  if (r < 0) t_darwin_errno = linux_to_darwin_errno(errno);
+  if (r < 0) record_linux_errno(errno);
   return r;
 }
 static ssize_t d_recvmsg(int fd, struct msghdr* msg, int flags) {
   ssize_t r = recvmsg(fd, msg, d_to_l_msgflags(flags) & ~MSG_NOSIGNAL);
-  if (r < 0) t_darwin_errno = linux_to_darwin_errno(errno);
+  if (r < 0) record_linux_errno(errno);
   return r;
 }
 
@@ -936,12 +962,12 @@ static ssize_t d_sendto(int fd, const void* buf, size_t len, int flags, const vo
   socklen_t l = addr ? darwin_to_linux_sa(addr, alen, &ss) : 0;
   ssize_t r = sendto(fd, buf, len, d_to_l_msgflags(flags),
                      addr ? reinterpret_cast<struct sockaddr*>(&ss) : nullptr, l);
-  if (r < 0) t_darwin_errno = linux_to_darwin_errno(errno);
+  if (r < 0) record_linux_errno(errno);
   return r;
 }
 static ssize_t d_recv(int fd, void* buf, size_t len, int flags) {
   ssize_t r = recv(fd, buf, len, d_to_l_msgflags(flags) & ~MSG_NOSIGNAL);
-  if (r < 0) t_darwin_errno = linux_to_darwin_errno(errno);
+  if (r < 0) record_linux_errno(errno);
   return r;
 }
 static uint32_t d_pthread_mach_thread_np(pthread_t pt) {
@@ -974,12 +1000,12 @@ static int d_thread_get_state(uint32_t port, int flavor, void* state_out, uint32
 static int d_close(int fd) { return sync_err(close(fd)); }
 static ssize_t d_read(int fd, void* b, size_t n) {
   ssize_t r = read(fd, b, n);
-  if (r < 0) t_darwin_errno = linux_to_darwin_errno(errno);
+  if (r < 0) record_linux_errno(errno);
   return r;
 }
 static ssize_t d_write(int fd, const void* b, size_t n) {
   ssize_t r = write(fd, b, n);
-  if (r < 0) t_darwin_errno = linux_to_darwin_errno(errno);
+  if (r < 0) record_linux_errno(errno);
   return r;
 }
 static int d_setjmp(sigjmp_buf env) { return setjmp(env); }
