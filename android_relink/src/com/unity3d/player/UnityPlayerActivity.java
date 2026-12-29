@@ -2,6 +2,8 @@ package com.unity3d.player;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Bundle;
 import android.util.Log;
@@ -30,9 +32,31 @@ public class UnityPlayerActivity extends Activity implements IUnityPlayerLifecyc
 
     protected UnityPlayer mUnityPlayer;
 
+    private static void deleteTreeContents(File dir) {
+        if (dir == null || !dir.isDirectory()) return;
+        File[] children = dir.listFiles();
+        if (children == null) return;
+        for (File child : children) {
+            if (child.isDirectory()) {
+                deleteTreeContents(child);
+            }
+            child.delete();
+        }
+    }
+
     private void extractStreamingAssets(File saDir) {
-        File marker = new File(saDir, ".extracted_v1");
-        if (marker.isFile()) return;
+        long stamp = 0L;
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            stamp = pi.lastUpdateTime;
+        } catch (PackageManager.NameNotFoundException ignored) {
+        }
+        File marker = new File(saDir, ".extracted_" + stamp);
+        if (stamp != 0L && marker.isFile()) return;
+        deleteTreeContents(getCacheDir());
+        deleteTreeContents(getCodeCacheDir());
+        deleteTreeContents(getExternalCacheDir());
+        Log.i("CcrReUnited", "Cleared app caches for APK update (stamp=" + stamp + ")");
         String[] prefixes = new String[] {
             "assets/AssetBundles/",
             "assets/Game Definitions/",
@@ -74,6 +98,15 @@ public class UnityPlayerActivity extends Activity implements IUnityPlayerLifecyc
                 count++;
             }
             if (saDir.isDirectory() || saDir.mkdirs()) {
+                File[] old = saDir.listFiles();
+                if (old != null) {
+                    for (File f : old) {
+                        String fn = f.getName();
+                        if (fn.startsWith(".extracted_") && !fn.equals(marker.getName())) {
+                            f.delete();
+                        }
+                    }
+                }
                 try (OutputStream out = new FileOutputStream(marker)) {
                     out.write('1');
                 }

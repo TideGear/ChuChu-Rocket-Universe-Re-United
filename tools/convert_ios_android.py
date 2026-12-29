@@ -6,6 +6,7 @@ Usage:
 import argparse
 from concurrent.futures import ProcessPoolExecutor
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -13,6 +14,7 @@ import sys
 import time
 import traceback
 
+import astc_encoder
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -22,8 +24,22 @@ import msl2glsl
 ANDROID_PLATFORM = 13  # UnityEditor.BuildTarget.Android
 GLES3_API = 11         # UnityEngine.Rendering.GraphicsDeviceType.OpenGLES3
 PVRTC_FORMATS = (32, 33)  # PVRTC_RGB4, PVRTC_RGBA4
-RGBA32_FORMAT = 4
+ASTC_6X6_FORMAT = 50   # TextureFormat.ASTC_6x6 (also ASTC_RGB_6x6 in older enum)
 DEFAULT_LAN_HOST = "http://127.0.0.1:27890"
+_ASTC_CTXS: dict[int, astc_encoder.ASTCContext] = {}
+_ASTC_SWIZZLE = astc_encoder.ASTCSwizzle.from_str("RGBA")
+_OPT_MB_PREFIXES = ("common_fx-", "common_scenes-", "zone_", "gui_scenes-", "boot-")
+
+
+def _get_astc_ctx(color_space: int) -> astc_encoder.ASTCContext:
+    cs = 1 if color_space == 1 else 0
+    ctx = _ASTC_CTXS.get(cs)
+    if ctx is None:
+        profile = astc_encoder.ASTCProfile.LDR_SRGB if cs == 1 else astc_encoder.ASTCProfile.LDR
+        cfg = astc_encoder.ASTCConfig(profile, 6, 6, 1, astc_encoder.ASTCQualityPreset.MEDIUM)
+        ctx = astc_encoder.ASTCContext(cfg, 1)
+        _ASTC_CTXS[cs] = ctx
+    return ctx
 
 
 def _iter_serialized(f):
@@ -40,14 +56,41 @@ def _convert_pvrtc_texture(obj) -> bool:
     if t.get("m_TextureFormat") not in PVRTC_FORMATS:
         return False
     img = obj.read().image.convert("RGBA")
-    # Unity stores Texture2D rows bottom-up; UnityPy .image flips to top-down PIL orientation.
-    rgba = img.transpose(Image.FLIP_TOP_BOTTOM).tobytes()
-    t["m_TextureFormat"] = RGBA32_FORMAT
-    t["m_CompleteImageSize"] = len(rgba)
-    t["m_MipCount"] = 1
+    w, h = img.size
+    orig_mips = max(1, int(t.get("m_MipCount", 1)))
+    mip_count = int(math.floor(math.log2(max(w, h)))) + 1 if orig_mips > 1 else 1
+    ctx = _get_astc_ctx(t.get("m_ColorSpace", 1))
+    # Resize RGB and A separately with BOX to avoid PIL premultiply/unpremultiply division
+    # blow-ups when alpha stores roughness/mask values near 0/255 (e.g. moon_master_d).
+    rgb_src = Image.merge("RGB", img.split()[:3])
+    alpha_src = img.split()[3]
+    chunks = []
+    for m in range(mip_count):
+        mw = max(1, w >> m)
+        mh = max(1, h >> m)
+        if m == 0:
+            mip_img = img
+        else:
+            mip_img = Image.merge(
+                "RGBA",
+                (*rgb_src.resize((mw, mh), Image.Resampling.BOX).split(),
+                 alpha_src.resize((mw, mh), Image.Resampling.BOX)),
+            )
+        # Unity stores Texture2D rows bottom-up; UnityPy .image flips to top-down PIL orientation.
+        raw = mip_img.transpose(Image.FLIP_TOP_BOTTOM).tobytes()
+        aimg = astc_encoder.ASTCImage(astc_encoder.ASTCType.U8, mw, mh, 1, raw)
+        enc = bytes(ctx.compress(aimg, _ASTC_SWIZZLE))
+        expected = ((mw + 5) // 6) * ((mh + 5) // 6) * 16
+        if len(enc) != expected:
+            raise RuntimeError(f"ASTC 6x6 size mismatch for {t.get('m_Name')} mip {m} ({mw}x{mh}): {len(enc)} != {expected}")
+        chunks.append(enc)
+    blob = b"".join(chunks)
+    t["m_TextureFormat"] = ASTC_6X6_FORMAT
+    t["m_CompleteImageSize"] = len(blob)
+    t["m_MipCount"] = mip_count
     t["m_ImageCount"] = 1
     t["m_TextureDimension"] = t.get("m_TextureDimension", 2)
-    t["image data"] = rgba
+    t["image data"] = blob
     if "m_StreamData" in t and isinstance(t["m_StreamData"], dict):
         t["m_StreamData"]["offset"] = 0
         t["m_StreamData"]["size"] = 0
@@ -77,6 +120,7 @@ def _convert_file(args):
         pvrtc = 0
         notes = []
         changed = False
+        check_mb = os.path.basename(src).startswith(_OPT_MB_PREFIXES)
         for sf in sfs:
             sf._m_target_platform = ANDROID_PLATFORM
             sf.target_platform = BuildTarget(ANDROID_PLATFORM)
@@ -95,6 +139,40 @@ def _convert_file(args):
                     t = o.read_typetree()
                     t["m_GraphicsAPIs"] = [GLES3_API]
                     o.save_typetree(t)
+                elif tn == "QualitySettings":
+                    t = o.read_typetree()
+                    for q in t.get("m_QualitySettings", []):
+                        q["shadows"] = 1
+                        q["shadowResolution"] = 0
+                        q["shadowCascades"] = 1
+                        q["anisotropicTextures"] = 0
+                        q["softParticles"] = False
+                        q["antiAliasing"] = 0
+                    o.save_typetree(t)
+                elif tn == "Camera":
+                    t = o.read_typetree()
+                    dirty = False
+                    if t.get("m_AllowMSAA"):
+                        t["m_AllowMSAA"] = False
+                        dirty = True
+                    if t.get("m_HDR"):
+                        t["m_HDR"] = False
+                        dirty = True
+                    if dirty:
+                        o.save_typetree(t)
+                elif tn == "MonoBehaviour" and check_mb:
+                    try:
+                        t = o.read_typetree()
+                    except Exception:
+                        continue
+                    if "finalBlitToCameraTarget" in t:
+                        t["m_Enabled"] = 0
+                        t["stopNaNPropagation"] = 0
+                        o.save_typetree(t)
+                    elif t.get("m_Name") in ("AmbientOcclusion", "Bloom", "Vignette") and "active" in t and isinstance(t.get("enabled"), dict):
+                        t["active"] = 0
+                        t["enabled"]["value"] = 0
+                        o.save_typetree(t)
                 elif tn == "PlayerSettings":
                     t = o.read_typetree()
                     t["productName"] = "ChuChu Rocket! Universe"
@@ -102,6 +180,10 @@ def _convert_file(args):
                         t["submitAnalytics"] = False
                     if "defaultScreenOrientation" in t:
                         t["defaultScreenOrientation"] = 4  # AutoRotation
+                    if "resolutionScalingMode" in t:
+                        t["resolutionScalingMode"] = 1  # FixedDpi
+                    if "targetPixelDensity" in t:
+                        t["targetPixelDensity"] = 160   # 1280x800 on 240 DPI tablet (1.5x HWC scale)
                     o.save_typetree(t)
 
         if changed:

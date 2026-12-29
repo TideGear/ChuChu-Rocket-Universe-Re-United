@@ -134,6 +134,41 @@ def gtype(t: str) -> str:
     return TYPE_MAP.get(t, t)
 
 
+def gtype_decl(t: str, is_frag: bool) -> str:
+    if not is_frag:
+        return TYPE_MAP.get(t, t)
+    if t.startswith("float"):
+        return "highp " + TYPE_MAP[t]
+    if t.startswith("half"):
+        return "mediump " + TYPE_MAP[t]
+    return TYPE_MAP.get(t, t)
+
+
+def _undo_metal_uv_flip(body: str) -> str:
+    # Undo baked Metal #if UNITY_UV_STARTS_AT_TOP fullscreen-triangle UV flips for GLES3.
+    body = re.sub(
+        r"fma\(\s*(u_xlat\d+\.xy)\s*,\s*float2\(\s*0\.5\s*,\s*-0\.5\s*\)\s*,\s*float2\(\s*0\.0\s*,\s*1\.0\s*\)\s*\)",
+        r"fma(\1, float2(0.5, 0.5), float2(0.0, 0.0))",
+        body,
+    )
+    body = re.sub(
+        r"fma\(\s*(input\.POSITION0\.xy)\s*,\s*float2\(\s*0\.5\s*,\s*-0\.5\s*\)\s*,\s*float2\(\s*0\.5\s*,\s*0\.5\s*\)\s*\)",
+        r"fma(\1, float2(0.5, 0.5), float2(0.5, 0.5))",
+        body,
+    )
+    body = re.sub(
+        r"fma\(\s*(input\.TEXCOORD0\.xy)\s*,\s*float2\(\s*1\.0\s*,\s*-1\.0\s*\)\s*,\s*float2\(\s*0\.0\s*,\s*1\.0\s*\)\s*\)",
+        r"\1",
+        body,
+    )
+    body = re.sub(
+        r"fma\(\s*(u_xlat\d+)\s*,\s*float4\(\s*0\.5\s*,\s*-0\.5\s*,\s*0\.5\s*,\s*-0\.5\s*\)\s*,\s*float4\(\s*0\.0\s*,\s*1\.0\s*,\s*0\.0\s*,\s*1\.0\s*\)\s*\)",
+        r"fma(\1, float4(0.5, 0.5, 0.5, 0.5), float4(0.0, 0.0, 0.0, 0.0))",
+        body,
+    )
+    return body
+
+
 def is_int_type(t: str) -> bool:
     return M.width(t)[0] in ("int", "uint")
 
@@ -191,7 +226,7 @@ class GlslExpr:
     def method(self, t: str, f: str, a: list[str]) -> str:
         if t not in self.tex:
             raise M.Bad("unknown texture " + t)
-        kind, dim, _ = self.tex[t]
+        kind, dim, _, _ = self.tex[t]
         opt = {}
         pos = []
         for x in a[1:]:
@@ -256,7 +291,7 @@ def _parse_args(p: M.Program):
             x = re.match(r"(texture|depth)(2d_array|2d|3d|cube)<(\w+) access::\w+>\s*(\w+)$", d)
             if not x:
                 raise M.Bad("texture " + d)
-            textures[x[4]] = (x[1], x[2], ix)
+            textures[x[4]] = (x[1], x[2], ix, x[3])
         elif at == "buffer":
             x = re.match(r"(?:const\s+)?(constant|device)\s+(\w+)\s*([&*])\s*(\w+)$", d)
             if not x:
@@ -275,8 +310,15 @@ def _parse_args(p: M.Program):
     return samplers, textures, cbuffers, sbuffers, instance, vertexid, fragcoord, base_instance
 
 
-def _conv_body_types(body: str) -> str:
+def _conv_body_types(body: str, is_frag: bool = False) -> str:
     # Rewrite local declarations & casts using GLSL type names, leaving function calls already converted.
+    if is_frag:
+        body = re.sub(
+            r"^(\s*)(float[234]?|half[234]?)(\s+[A-Za-z_]\w*)",
+            lambda m: f"{m[1]}{gtype_decl(m[2], True)}{m[3]}",
+            body,
+            flags=re.M,
+        )
     return TYPE_TOK_RE.sub(lambda m: TYPE_MAP.get(m[1], m[1]), body)
 
 
@@ -359,7 +401,7 @@ def _fix_int_literals_and_consts(code: str) -> str:
     def fix_imm(m):
         ty, name, n, vals = m.groups()
         g = gtype(ty)
-        return f"const {g} {name}[{n}] = {g}[{n}]({vals});"
+        return f"const highp {g} {name}[{n}] = {g}[{n}]({vals});"
     code = re.sub(
         r"(?:const\s+)?\b(vec[234]?|ivec[234]?|uvec[234]?|bvec[234]?|float[234]?|int[234]?|uint[234]?|bool[234]?)\s+(\w+)\[(\d+)\]\s*=\s*\{(.*?)\};",
         fix_imm,
@@ -376,15 +418,19 @@ def _fix_int_literals_and_consts(code: str) -> str:
     return "\n".join(_fix_vec_cmp(ln, bvec_vars) for ln in code.splitlines())
 
 
-def translate_stage(src: str, link: list[tuple[str, str]], use_310: bool) -> tuple[str, dict]:
+def translate_stage(
+    src: str,
+    link: list[tuple[str, str]],
+    use_310: bool,
+    shader_name: str = "",
+    frag_varyings: dict[str, str] | None = None,
+) -> tuple[str, dict]:
     p = M.Program(src)
+    is_frag = not p.vertex
     samplers, textures, cbuffers, sbuffers, instance, vertexid, fragcoord, base_instance = _parse_args(p)
     ver = "#version 310 es\n" if use_310 else "#version 300 es\n"
     decls = [ver]
-    if not p.vertex:
-        decls.append("precision highp float;\nprecision highp int;\n")
-    else:
-        decls.append("precision highp float;\nprecision highp int;\n")
+    decls.append("precision highp float;\nprecision highp int;\n")
     decls.append(HELPERS)
 
     # Pre-clean body & convert expressions
@@ -392,6 +438,8 @@ def translate_stage(src: str, link: list[tuple[str, str]], use_310: bool) -> tup
     body = re.sub(r"\bconstexpr sampler \w+\([^;]*\);", "", body)
     body = re.sub(r"\bMtl_\w+Out\s+output\s*;", "", body)
     body = re.sub(r"\bMtl_\w+In\s+input\s*;", "", body)
+    if p.vertex and shader_name.startswith("Hidden/PostProcessing/"):
+        body = _undo_metal_uv_flip(body)
     if fragcoord:
         body = re.sub(r"\bmtl_FragCoord\b", "FRAGCOORD", body)
 
@@ -426,6 +474,7 @@ def translate_stage(src: str, link: list[tuple[str, str]], use_310: bool) -> tup
     subs = []
     # Globals (VGlobals / FGlobals) -> top-level plain uniforms (matches Unity GLES3)
     # Named CBuffers -> layout(std140) uniform <cb_name>
+    # Always emit highp for uniforms & UBO structs so VS and FS never disagree (L0001).
     for n, (ty, how, ix) in sorted(cbuffers.items(), key=lambda x: x[1][2]):
         mem, (lay, _size) = p.structs[ty]
         if n in ("VGlobals", "FGlobals") and how == "&":
@@ -456,7 +505,7 @@ def translate_stage(src: str, link: list[tuple[str, str]], use_310: bool) -> tup
 
     # Immediate constant arrays (append ';' BEFORE _fix_int_literals_and_consts so array regex matches!)
     for x in p.imm:
-        decls.append(_fix_int_literals_and_consts(_conv_body_types(x) + ";") + "\n")
+        decls.append(_fix_int_literals_and_consts(_conv_body_types(x, False) + ";") + "\n")
 
     # Samplers / textures
     dim_to_glsl = {
@@ -469,19 +518,20 @@ def translate_stage(src: str, link: list[tuple[str, str]], use_310: bool) -> tup
         "2d": "sampler2DShadow",
         "cube": "samplerCubeShadow",
     }
-    for n, (kind, dim, _ix) in sorted(textures.items(), key=lambda x: x[1][2]):
+    for n, (kind, dim, _ix, elem_type) in sorted(textures.items(), key=lambda x: x[1][2]):
+        sprec = "mediump" if (is_frag and elem_type == "half" and kind != "depth") else "highp"
         if n in both:
-            decls.append(f"uniform highp {dim_to_glsl[dim]} {n};\n")
+            decls.append(f"uniform {sprec} {dim_to_glsl[dim]} {n};\n")
             decls.append(f"uniform highp {sdim_to_glsl[dim]} {n}_cmp;\n")
         elif n in shadow_used:
             decls.append(f"uniform highp {sdim_to_glsl[dim]} {n};\n")
         else:
-            decls.append(f"uniform highp {dim_to_glsl[dim]} {n};\n")
+            decls.append(f"uniform {sprec} {dim_to_glsl[dim]} {n};\n")
 
     # Rewrite cbuffer accesses and convert Metal types & reserved words
     for pat, repl in subs:
         body_conv = re.sub(pat, repl, body_conv)
-    body_conv = _fix_int_literals_and_consts(_conv_body_types(body_conv))
+    body_conv = _fix_int_literals_and_consts(_conv_body_types(body_conv, is_frag))
     body_conv = _rename_var_tokens(body_conv)
     # Fix Metal `struct Foo` refs already emitted; remove `const` inside local var if needed? OK in GLSL.
     # Fix integer vector shift/bit-ops/ternary inside body if any
@@ -528,21 +578,24 @@ def translate_stage(src: str, link: list[tuple[str, str]], use_310: bool) -> tup
     else:
         ins = [(t, n) for t, n, _a, _at in p.raw.get("Mtl_FragmentIn", []) if n in lt]
         for n, t in link:
-            qual = "flat in" if is_int_type(t) else "in"
-            decls.append(f"{qual} highp {gtype(t)} vs_{n};\n")
+            if is_int_type(t):
+                decls.append(f"flat in highp {gtype(t)} vs_{n};\n")
+            else:
+                ft = frag_varyings.get(n, t) if frag_varyings else t
+                decls.append(f"in {gtype_decl(ft, True)} vs_{n};\n")
         outs = []
         for t, n, _a, at in p.raw["Mtl_FragmentOut"]:
             mm = re.match(r"color\(xlt_remap_o\[(\d+)\]\)", at[0])
             if mm:
                 outs.append((t, n, f"SV_Target{mm[1]}"))
-                decls.append(f"layout(location = {mm[1]}) out highp {gtype(t)} SV_Target{mm[1]};\n")
+                decls.append(f"layout(location = {mm[1]}) out {gtype_decl(t, True)} SV_Target{mm[1]};\n")
             elif at[0] == "depth(any)":
                 outs.append((t, n, "gl_FragDepth"))
             else:
                 raise M.Bad("fragment output " + at[0])
         if ins:
-            decls.append("struct FIn { " + " ".join(f"{gtype(t)} {n};" for t, n in ins) + " };\n")
-        decls.append("struct FOut { " + " ".join(f"{gtype(t)} {n};" for t, n, _d in outs) + " };\n")
+            decls.append("struct FIn { " + " ".join(f"{gtype_decl(t, True)} {n};" for t, n in ins) + " };\n")
+        decls.append("struct FOut { " + " ".join(f"{gtype_decl(t, True)} {n};" for t, n, _d in outs) + " };\n")
         decls.append("void main() {\n")
         if ins:
             decls.append("  FIn mtl_in;\n")
@@ -552,7 +605,7 @@ def translate_stage(src: str, link: list[tuple[str, str]], use_310: bool) -> tup
                 sw = "" if lw == 1 else "." + "xyzw"[: min(w, lw)]
                 decls.append(f"  mtl_in.{n} = vs_{n}{sw};\n")
         if fragcoord:
-            decls.append("  vec4 FRAGCOORD = vec4(gl_FragCoord.xyz, gl_FragCoord.w);\n")
+            decls.append("  highp vec4 FRAGCOORD = vec4(gl_FragCoord.xyz, gl_FragCoord.w);\n")
         decls.append("  FOut mtl_out;\n")
         decls.append(body_conv + "\n")
         for _t, n, dst in outs:
@@ -567,7 +620,7 @@ def translate_stage(src: str, link: list[tuple[str, str]], use_310: bool) -> tup
     return "".join(decls), info
 
 
-def translate_pair(vs_src: str, fs_src: str) -> tuple[str, bool]:
+def translate_pair(vs_src: str, fs_src: str, shader_name: str = "") -> tuple[str, bool]:
     vp = M.Program(vs_src)
     fp = M.Program(fs_src)
     # Use fragment varyings as link contract (same rule as tools/shaderconv.py)
@@ -586,8 +639,8 @@ def translate_pair(vs_src: str, fs_src: str) -> tuple[str, bool]:
     _, _, _, fs_sb, _, _, _, _ = _parse_args(fp)
     use_310 = bool(vs_sb or fs_sb)
 
-    vs_code, _ = translate_stage(vs_src, link, use_310)
-    fs_code, _ = translate_stage(fs_src, link, use_310)
+    vs_code, _ = translate_stage(vs_src, link, use_310, shader_name=shader_name)
+    fs_code, _ = translate_stage(fs_src, link, use_310, shader_name=shader_name, frag_varyings=fp.varyings)
     combined = f"#ifdef VERTEX\n{vs_code}#endif\n#ifdef FRAGMENT\n{fs_code}#endif\n"
     return combined, use_310
 
@@ -671,10 +724,31 @@ def convert_shader_2020_gles3(obj) -> list[str]:
                 ps["progFragment"]["m_SubPrograms"] = []
                 continue
 
+            # Exclude vertex-SSBO subprograms (e.g. PROCEDURAL_INSTANCING_ON) when non-SSBO fallbacks exist,
+            # so mobile GPUs with GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS == 0 never fail to link particles.
+            def _has_ssbo(bi: int) -> bool:
+                pr = M.Program(get_src(bi))
+                _, _, _, sb, _, _, _, _ = _parse_args(pr)
+                return bool(sb)
+
+            ssbo_cache = {}
+            def has_ssbo(bi: int) -> bool:
+                if bi not in ssbo_cache:
+                    ssbo_cache[bi] = _has_ssbo(bi)
+                return ssbo_cache[bi]
+
+            non_ssbo_pvs = [sp for sp in pvs if not has_ssbo(sp["m_BlobIndex"])]
+            usable_pvs = non_ssbo_pvs if non_ssbo_pvs else pvs
+            if len(usable_pvs) != len(pvs):
+                notes.append(f"vertex ssbo dropped: {name}")
+
+            non_inst_pfs = [sp for sp in pfs if "PROCEDURAL_INSTANCING_ON" not in entries[sp["m_BlobIndex"]]["gkw"]]
+            usable_pfs = non_inst_pfs if (non_ssbo_pvs and non_inst_pfs) else pfs
+
             # Index vertex subprograms by (tier, global_kw, local_kw)
             v_by_key = {}
             v_by_tier = {}
-            for sp in pvs:
+            for sp in usable_pvs:
                 gk = frozenset(sp["m_GlobalKeywordIndices"])
                 lk = frozenset(sp["m_LocalKeywordIndices"])
                 tier = sp["m_ShaderHardwareTier"]
@@ -682,7 +756,7 @@ def convert_shader_2020_gles3(obj) -> list[str]:
                 v_by_tier.setdefault(tier, []).append((gk, lk, sp))
 
             new_pvs = []
-            for fsp in pfs:
+            for fsp in usable_pfs:
                 fgk = frozenset(fsp["m_GlobalKeywordIndices"])
                 flk = frozenset(fsp["m_LocalKeywordIndices"])
                 tier = fsp["m_ShaderHardwareTier"]
@@ -698,7 +772,7 @@ def convert_shader_2020_gles3(obj) -> list[str]:
                             if sc > best_score:
                                 best_score = sc
                                 best = cand
-                    vsp = best if best is not None else pvs[0]
+                    vsp = best if best is not None else usable_pvs[0]
 
                 vbi = vsp["m_BlobIndex"]
                 fbi = fsp["m_BlobIndex"]
@@ -706,7 +780,7 @@ def convert_shader_2020_gles3(obj) -> list[str]:
                 if pair_key not in made:
                     vs_e = entries[vbi]
                     fs_e = entries[fbi]
-                    glsl_code, _use310 = translate_pair(get_src(vbi), get_src(fbi))
+                    glsl_code, _use310 = translate_pair(get_src(vbi), get_src(fbi), shader_name=name)
                     merged_gkw = list(dict.fromkeys(vs_e["gkw"] + fs_e["gkw"]))
                     merged_lkw = list(dict.fromkeys(vs_e["lkw"] + fs_e["lkw"]))
                     combined_entry = {

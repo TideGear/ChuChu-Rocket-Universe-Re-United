@@ -334,6 +334,54 @@ static int d_getrlimit(int res, struct rlimit* rl) {
   if (res == 8) res = RLIMIT_NOFILE;
   return sync_err(getrlimit(res, rl));
 }
+struct DarwinTimeval {
+  int64_t tv_sec;
+  int32_t tv_usec;
+  int32_t _pad;
+};
+struct DarwinRusage {
+  DarwinTimeval ru_utime;
+  DarwinTimeval ru_stime;
+  int64_t ru_maxrss;
+  int64_t ru_ixrss;
+  int64_t ru_idrss;
+  int64_t ru_isrss;
+  int64_t ru_minflt;
+  int64_t ru_majflt;
+  int64_t ru_nswap;
+  int64_t ru_inblock;
+  int64_t ru_oublock;
+  int64_t ru_msgsnd;
+  int64_t ru_msgrcv;
+  int64_t ru_nsignals;
+  int64_t ru_nvcsw;
+  int64_t ru_nivcsw;
+};
+static_assert(sizeof(DarwinRusage) == 144, "Darwin ARM64 struct rusage must be 144 bytes");
+static int d_getrusage(int who, DarwinRusage* out) {
+  struct rusage ru{};
+  int r = getrusage(who, &ru);
+  if (r == 0 && out) {
+    memset(out, 0, sizeof(*out));
+    out->ru_utime = {ru.ru_utime.tv_sec, static_cast<int32_t>(ru.ru_utime.tv_usec), 0};
+    out->ru_stime = {ru.ru_stime.tv_sec, static_cast<int32_t>(ru.ru_stime.tv_usec), 0};
+    out->ru_maxrss = ru.ru_maxrss;
+    out->ru_ixrss = ru.ru_ixrss;
+    out->ru_idrss = ru.ru_idrss;
+    out->ru_isrss = ru.ru_isrss;
+    out->ru_minflt = ru.ru_minflt;
+    out->ru_majflt = ru.ru_majflt;
+    out->ru_nswap = ru.ru_nswap;
+    out->ru_inblock = ru.ru_inblock;
+    out->ru_oublock = ru.ru_oublock;
+    out->ru_msgsnd = ru.ru_msgsnd;
+    out->ru_msgrcv = ru.ru_msgrcv;
+    out->ru_nsignals = ru.ru_nsignals;
+    out->ru_nvcsw = ru.ru_nvcsw;
+    out->ru_nivcsw = ru.ru_nivcsw;
+  }
+  return sync_err(r);
+}
 static int d_sysctl(int* name, unsigned int namelen, void* oldp, size_t* oldlenp, void*, size_t) {
   if (namelen >= 2 && name[0] == 6) {  // CTL_HW
     if (name[1] == 3 || name[1] == 25) {  // HW_NCPU / HW_AVAILCPU
@@ -555,6 +603,9 @@ static int d_cond_signal(DarwinCond* c) { return linux_to_darwin_errno(pthread_c
 static int d_cond_broadcast(DarwinCond* c) { return linux_to_darwin_errno(pthread_cond_broadcast(get_cond(c))); }
 static int d_cond_wait(DarwinCond* c, DarwinMutex* m) {
   return linux_to_darwin_errno(pthread_cond_wait(get_cond(c), get_mtx(m)));
+}
+static int d_cond_timedwait(DarwinCond* c, DarwinMutex* m, const struct timespec* abstime) {
+  return linux_to_darwin_errno(pthread_cond_timedwait(get_cond(c), get_mtx(m), abstime));
 }
 static int d_cond_timedwait_rel(DarwinCond* c, DarwinMutex* m, const struct timespec* rel) {
   struct timespec ts;
@@ -979,6 +1030,7 @@ const CcrSym g_darwin_syms[] = {
     E("_backtrace", d_backtrace),
     E("_getpagesize", d_getpagesize),
     E("_getrlimit", d_getrlimit),
+    E("_getrusage", d_getrusage),
     E("_sysctl", d_sysctl),
     E("_open", d_open),
     E("_fcntl", d_fcntl),
@@ -1030,6 +1082,7 @@ const CcrSym g_darwin_syms[] = {
     E("_pthread_cond_signal", d_cond_signal),
     E("_pthread_cond_broadcast", d_cond_broadcast),
     E("_pthread_cond_wait", d_cond_wait),
+    E("_pthread_cond_timedwait", d_cond_timedwait),
     E("_pthread_cond_timedwait_relative_np", d_cond_timedwait_rel),
     E("_pthread_rwlock_init", d_rw_init),
     E("_pthread_rwlock_destroy", d_rw_destroy),
@@ -1122,6 +1175,7 @@ const CcrSym g_darwin_syms[] = {
     E("_newlocale", newlocale),
     E("_pipe", pipe),
     E("_poll", poll),
+    E("_posix_memalign", posix_memalign),
     E("_pow", M2(pow)),
     E("_powf", powf),
     E("_qsort", qsort),

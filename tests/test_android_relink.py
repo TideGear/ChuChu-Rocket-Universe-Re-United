@@ -209,7 +209,8 @@ def check_apk_and_assets():
     assert total_sh + udr_sh == 314, (total_sh, udr_sh)
     print(f"Converted assets audit OK: {len(scan_files)} data files, {total_sh} converted + {udr_sh} Android builtin = 314 shaders (0 Metal, all GLES3), 0 PVRTC")
 
-    # 13. PVRTC -> RGBA32 round-trip orientation & pixel parity on >=3 converted textures
+    # 13. PVRTC -> ASTC_6x6 round-trip orientation, mip count & pixel fidelity on >=3 converted textures
+    from PIL import Image
     checked_tex = []
     for p in sorted(IOS_DATA.rglob("*")):
         if len(checked_tex) >= 3:
@@ -227,7 +228,7 @@ def check_apk_and_assets():
                 if o.type.name == "Texture2D":
                     t = o.read_typetree()
                     if t.get("m_TextureFormat") in (32, 33):
-                        src_objs[(sf.name, o.path_id)] = (t.get("m_Name", str(o.path_id)), o)
+                        src_objs[(sf.name, o.path_id)] = (t.get("m_Name", str(o.path_id)), o, int(t.get("m_MipCount", 1)))
                         if len(src_objs) >= 3 - len(checked_tex):
                             break
             if len(src_objs) >= 3 - len(checked_tex):
@@ -240,18 +241,103 @@ def check_apk_and_assets():
             for o in sf.objects.values():
                 if (sf.name, o.path_id) in src_objs:
                     dst_objs[(sf.name, o.path_id)] = o
-        for key, (tname, so) in src_objs.items():
+        for key, (tname, so, src_mips) in src_objs.items():
             assert key in dst_objs, f"Missing converted texture {tname} ({key}) in {conv_p}"
             do = dst_objs[key]
             dt = do.read_typetree()
-            assert dt.get("m_TextureFormat") == 4, f"{tname}: expected RGBA32 (4), got {dt.get('m_TextureFormat')}"
+            assert dt.get("m_TextureFormat") == 50, f"{tname}: expected ASTC_6x6 (50), got {dt.get('m_TextureFormat')}"
             s_img = so.read().image.convert("RGBA")
             d_img = do.read().image.convert("RGBA")
             assert s_img.size == d_img.size, f"{tname}: size mismatch {s_img.size} vs {d_img.size}"
-            assert s_img.tobytes() == d_img.tobytes(), f"{tname}: pixel/orientation mismatch after PVRTC->RGBA32!"
-            checked_tex.append(f"{tname} {s_img.size[0]}x{s_img.size[1]}")
+            if src_mips > 1:
+                assert int(dt.get("m_MipCount", 1)) > 1, f"{tname}: expected mipmaps preserved"
+            else:
+                assert int(dt.get("m_MipCount", 1)) == 1, f"{tname}: unexpected mipmap count {dt.get('m_MipCount')}"
+            sb = s_img.tobytes()
+            db = d_img.tobytes()
+            fb = s_img.transpose(Image.FLIP_TOP_BOTTOM).tobytes()
+            mad_upright = sum(abs(a - b) for a, b in zip(sb, db)) / len(sb)
+            mad_flipped = sum(abs(a - b) for a, b in zip(fb, db)) / len(fb)
+            assert mad_upright < 12.0, f"{tname}: ASTC_6x6 mean abs diff too high: {mad_upright:.2f}"
+            assert mad_upright < mad_flipped, f"{tname}: ASTC_6x6 looks Y-flipped ({mad_upright:.2f} >= {mad_flipped:.2f})"
+            checked_tex.append(f"{tname} {s_img.size[0]}x{s_img.size[1]} mad={mad_upright:.2f}")
     assert len(checked_tex) >= 3, f"Expected >=3 PVRTC round-trip checks, got {checked_tex}"
-    print(f"PVRTC->RGBA32 parity OK ({len(checked_tex)} textures): {', '.join(checked_tex)}")
+    print(f"PVRTC->ASTC_6x6 parity OK ({len(checked_tex)} textures): {', '.join(checked_tex)}")
+
+    # 14. Shader/rendering & mobile optimization checks (no vertex SSBO, no PostProcessing Y-flip, LDR/no-MSAA/FixedDpi)
+    import blob2020
+    checked_ps = 0
+    checked_copy = 0
+    for bundle_p in (
+        ASSETS_DIR / "AssetBundles/ios/common/materials-2529357906",
+        ASSETS_DIR / "AssetBundles/ios/game/common_scenes-3517423676",
+        ASSETS_DIR / "AssetBundles/ios/ui/common-1021119188",
+        ASSETS_DIR / "AssetBundles/ios/ui/gui_scenes-419592482",
+    ):
+        if not bundle_p.is_file():
+            continue
+        benv = UnityPy.load(str(bundle_p))
+        for sf in convert_ios_android._iter_serialized(benv.file):
+            for o in sf.objects.values():
+                if o.type.name != "Shader":
+                    continue
+                st = o.read_typetree()
+                sname = st.get("m_ParsedForm", {}).get("m_Name", "")
+                if sname in ("Particles/Standard Unlit", "Particles/Standard Surface", "Hidden/PostProcessing/Copy") and st.get("compressedBlob"):
+                    blobs = blob2020.parse_platform_blobs(
+                        bytes(st["compressedBlob"]), st["offsets"][0], st["compressedLengths"][0], st["decompressedLengths"][0]
+                    )
+                    for bl in blobs:
+                        code = bl["code"].decode("utf-8", "replace")
+                        vs = code.split("#ifdef FRAGMENT", 1)[0]
+                        if sname in ("Particles/Standard Unlit", "Particles/Standard Surface"):
+                            assert "readonly buffer" not in vs, f"Vertex SSBO remained in {sname}"
+                            checked_ps += 1
+                        elif sname == "Hidden/PostProcessing/Copy":
+                            assert "vec2(0.5, -0.5)" not in vs, f"Metal Y-flip remained in {sname}"
+                            checked_copy += 1
+    assert checked_ps > 0 and checked_copy > 0, (checked_ps, checked_copy)
+
+    cam_checked = 0
+    ppl_checked = 0
+    for p in (
+        ASSETS_DIR / "AssetBundles/ios/game/common_scenes-3517423676",
+        ASSETS_DIR / "AssetBundles/ios/ui/gui_scenes-419592482",
+    ):
+        if not p.is_file():
+            continue
+        benv = UnityPy.load(str(p))
+        for sf in convert_ios_android._iter_serialized(benv.file):
+            for o in sf.objects.values():
+                if o.type.name == "Camera":
+                    ct = o.read_typetree()
+                    assert ct.get("m_AllowMSAA") is False, f"Camera MSAA still enabled in {p.name}"
+                    assert ct.get("m_HDR") is False, f"Camera HDR still enabled in {p.name}"
+                    cam_checked += 1
+                elif o.type.name == "MonoBehaviour":
+                    try:
+                        mt = o.read_typetree()
+                    except Exception:
+                        continue
+                    if "finalBlitToCameraTarget" in mt:
+                        assert mt.get("m_Enabled") == 0, f"PostProcessLayer still enabled in {p.name}"
+                        ppl_checked += 1
+    assert cam_checked > 0 and ppl_checked > 0, (cam_checked, ppl_checked)
+
+    ps_checked = False
+    for sf in ggm_sfs:
+        for o in sf.objects.values():
+            if o.type.name == "PlayerSettings":
+                pt = o.read_typetree()
+                assert pt.get("resolutionScalingMode") == 1, pt.get("resolutionScalingMode")
+                assert pt.get("targetPixelDensity") == 160, pt.get("targetPixelDensity")
+                ps_checked = True
+    assert ps_checked, "Missing PlayerSettings in converted globalgamemanagers"
+    print(
+        f"Mobile perf & shader checks OK: 0 vertex SSBOs ({checked_ps} blobs), "
+        f"0 PostProcessing Copy Y-flip ({checked_copy} blobs), "
+        f"{cam_checked} Cameras (no MSAA/HDR), {ppl_checked} PostProcessLayers disabled, FixedDpi=160"
+    )
 
 
 def main():
