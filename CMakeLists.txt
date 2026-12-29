@@ -18,6 +18,7 @@ add_library(ccrboard SHARED ${CCR_SOURCES})
 target_include_directories(ccrboard PUBLIC src)
 
 if(WIN32)
+    target_compile_definitions(ccrboard PRIVATE NOMINMAX)
     target_link_libraries(ccrboard PRIVATE ws2_32)
 elseif(ANDROID)
     target_link_libraries(ccrboard PRIVATE android log)
