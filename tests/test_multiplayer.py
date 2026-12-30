@@ -13,6 +13,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -204,6 +205,26 @@ class Player:
 
 
 class Multiplayer(unittest.TestCase):
+    def test_saved_name_and_server_in_a_folder_with_accents(self):
+        def ask(pc, line):
+            pc.p.stdin.buffer.write((line + "\n").encode())
+            pc.p.stdin.buffer.flush()
+            return pc.q.get(timeout=5)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "J\u00f6rg \u0141ukasz \u65e5\u672c"
+            folder.mkdir()
+            pc = self.pc()
+            self.assertEqual(ask(pc, f"dir {folder}"), "saved |")
+            self.assertEqual(ask(pc, "name Captain Neko"), "name 1")
+            self.assertEqual(ask(pc, "server 192.0.2.7:27890"), "server 1")
+            self.assertEqual((folder / "player_name.txt").read_text().strip(), "Captain Neko")
+            again = self.pc()
+            self.assertEqual(ask(again, f"dir {folder}"), "saved Captain Neko|192.0.2.7:27890")
+            ask(again, "name ")
+            ask(again, "server ")
+            self.assertEqual(list(folder.iterdir()), [])
+
     def pc(self, **k):
         pc = PC(**k)
         self.addCleanup(pc.close)

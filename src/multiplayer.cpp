@@ -121,6 +121,21 @@ u64 epoch_ms() {
       .count();
 }
 
+// The save folder is UTF-8, which fopen() does not accept on Windows (a user name with an accent is enough to fail).
+#ifdef _WIN32
+std::wstring wide_path(const string& path) {
+  std::wstring w(path.size() + 1, L'\0');
+  int n = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, &w[0], (int)w.size());
+  w.resize(n > 0 ? n - 1 : 0);
+  return w;
+}
+FILE* open_saved(const string& path, bool write) { return _wfopen(wide_path(path).c_str(), write ? L"wb" : L"rb"); }
+void remove_saved(const string& path) { _wremove(wide_path(path).c_str()); }
+#else
+FILE* open_saved(const string& path, bool write) { return fopen(path.c_str(), write ? "wb" : "rb"); }
+void remove_saved(const string& path) { ::remove(path.c_str()); }
+#endif
+
 #ifdef CCR_TEST
 const char* test_env(const char* n) { return getenv(n); }
 #else
@@ -2354,8 +2369,8 @@ uint16_t mp_start_with_defs(const char* defs_path, uint16_t gate_port) {
 uint16_t mp_start() {
 #if defined(_WIN32) && !defined(CCR_STANDALONE_MP) && !defined(CCR_TEST)
   if (mp_get_server().empty()) {
-    if (const char* env = getenv("CCR_SAVE_DIR"); env && *env) {
-      mp_set_save_dir(env);
+    if (const wchar_t* env = _wgetenv(L"CCR_SAVE_DIR"); env && *env) {
+      mp_set_save_dir(rt_utf8(env));
     } else {
       static const GUID kLocalAppDataLow = {0xA520A1A4, 0x1780, 0x4FF6, {0xBD, 0x18, 0x16, 0x73, 0x43, 0xC5, 0xAF, 0x16}};
       PWSTR p = nullptr;
@@ -2376,7 +2391,7 @@ void mp_set_save_dir(const std::string& dir) {
   std::lock_guard<std::mutex> l(g_sh.mu);
   g_sh.save_dir = d;
   if (d.empty()) return;
-  if (FILE* f = fopen((d + "/player_name.txt").c_str(), "rb")) {
+  if (FILE* f = open_saved(d + "/player_name.txt", false)) {
     char buf[128] = {};
     size_t nr = fread(buf, 1, sizeof(buf) - 1, f);
     fclose(f);
@@ -2392,7 +2407,7 @@ void mp_set_save_dir(const std::string& dir) {
     if (!clean.empty()) g_sh.player_name = clean;
   }
   if (getenv("CCR_LAN")) return;
-  if (FILE* f = fopen((d + "/multiplayer_server.txt").c_str(), "rb")) {
+  if (FILE* f = open_saved(d + "/multiplayer_server.txt", false)) {
     char buf[256] = {};
     size_t nr = fread(buf, 1, sizeof(buf) - 1, f);
     fclose(f);
@@ -2421,8 +2436,8 @@ bool mp_set_server(const std::string& addr) {
   }
   if (!path.empty()) {
     if (norm.empty()) {
-      remove(path.c_str());
-    } else if (FILE* f = fopen(path.c_str(), "wb")) {
+      remove_saved(path);
+    } else if (FILE* f = open_saved(path, true)) {
       string line = norm + "\n";
       fwrite(line.data(), 1, line.size(), f);
       fclose(f);
@@ -2459,8 +2474,8 @@ bool mp_set_player_name(const std::string& name) {
   }
   if (!path.empty()) {
     if (out.empty()) {
-      remove(path.c_str());
-    } else if (FILE* f = fopen(path.c_str(), "wb")) {
+      remove_saved(path);
+    } else if (FILE* f = open_saved(path, true)) {
       string line = out + "\n";
       fwrite(line.data(), 1, line.size(), f);
       fclose(f);

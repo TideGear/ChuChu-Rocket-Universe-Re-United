@@ -44,10 +44,13 @@ def disk_image(path):
         cache.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=cache.parent) as tmp:
             dest = Path(tmp) / "image"
-            subprocess.run([exe, "x", "-y", "-o" + str(dest), str(path.resolve()),
-                            "-ir!*.app/Contents/Info.plist", "-ir!*.app/Contents/Resources/Data/*",
-                            "-ir!*.app/Contents/Frameworks/GameAssembly.dylib"],
-                           check=True, stdout=subprocess.DEVNULL)
+            status = subprocess.call([exe, "x", "-y", "-o" + str(dest), str(path.resolve()),
+                                      "-ir!*.app/Contents/Info.plist", "-ir!*.app/Contents/Resources/Data/*",
+                                      "-ir!*.app/Contents/Resources/PlayerIcon.icns",
+                                      "-ir!*.app/Contents/Frameworks/GameAssembly.dylib"], stdout=subprocess.DEVNULL)
+            if status or not dest.is_dir():
+                raise ValueError("Could not unpack this disk image. It may be damaged or not a Mac disk image, "
+                                 "or the drive may be full. Choose your Mac 1.2.1 .dmg again.")
             dest.rename(cache)
     apps = [p.parent.parent for p in cache.rglob("*.app/Contents/Info.plist")]
     if len(apps) != 1:

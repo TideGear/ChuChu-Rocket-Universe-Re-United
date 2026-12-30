@@ -23,13 +23,13 @@ static bool exists(const std::wstring& path) { return GetFileAttributesW(path.c_
 static int run(std::wstring command, const wchar_t* folder, bool quiet) {
   STARTUPINFOW info{sizeof(info)};
   PROCESS_INFORMATION proc{};
-  HANDLE nul = INVALID_HANDLE_VALUE;
-  if (quiet) {
-    SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
-    nul = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, OPEN_EXISTING, 0, nullptr);
-    info.dwFlags = STARTF_USESTDHANDLES;
-    info.hStdInput = info.hStdOutput = info.hStdError = nul;
-  }
+  // Nothing here reads input. Python hangs at startup if the input it inherits is a pipe that something is already waiting on.
+  SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
+  HANDLE nul = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, OPEN_EXISTING, 0, nullptr);
+  info.dwFlags = STARTF_USESTDHANDLES;
+  info.hStdInput = nul;
+  info.hStdOutput = quiet ? nul : GetStdHandle(STD_OUTPUT_HANDLE);
+  info.hStdError = quiet ? nul : GetStdHandle(STD_ERROR_HANDLE);
   BOOL ok = CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE, 0, nullptr, folder, &info, &proc);
   if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
   if (!ok) return -1;

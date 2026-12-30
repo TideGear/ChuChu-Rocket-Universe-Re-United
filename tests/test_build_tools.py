@@ -7,11 +7,22 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import launcher
 
 NEEDED = "cygpath sha256sum curl sed grep tail tr sort cmp"
+
+
+def check_waiting_input(program):
+    """Whatever starts setup may leave a read waiting on the input it passes on. Python hangs on that unless given another."""
+    r, w = os.pipe()
+    threading.Thread(target=os.read, args=(r, 1), daemon=True).start()
+    try:
+        subprocess.run([program, "--help"], stdin=r, stdout=subprocess.DEVNULL, timeout=60, check=True)
+    finally:
+        os.write(w, b"x")
 
 
 def check(root):
@@ -31,6 +42,8 @@ def check(root):
         assert "damaged" in str(exc)
     else:
         raise AssertionError("A wrong checksum was accepted")
+    if (root / "ReUnited.exe").is_file():
+        check_waiting_input(root / "ReUnited.exe")
     print("BUILD TOOLS TEST PASSED")
 
 

@@ -1,6 +1,7 @@
 import sys, lief
 p, what = sys.argv[1], sys.argv[2]
-b = lief.MachO.parse(p).at(0)
+with open(p, 'rb') as f:  # lief cannot open a path with accented letters on Windows
+    b = lief.MachO.parse(f.read()).at(0)
 if 'i' in what:
     libs = {}
     for s in b.imported_symbols:
