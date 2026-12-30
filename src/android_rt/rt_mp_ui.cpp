@@ -624,7 +624,7 @@ void decorate(Obj page) {
     if (cc) {
       rt_log("mp_ui: NAME button parent=%s", name_of(cc).c_str());
       name_parent = cc;
-      name_rt = {{0, 1}, {0, 1}, {130, -6}, {230, 52}, kMid};
+      name_rt = {{0, 1}, {0, 1}, {130, -10}, {230, 52}, kMid};
     } else {
       rt_log("mp_ui: Customize card not found; using root bottom-right");
       for (int i = 0, n = unbox<int>(call(root, "get_childCount")); i < n; ++i) {
