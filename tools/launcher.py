@@ -1,5 +1,6 @@
 """Windows first-run setup and player entry point, also used by the launcher manifest."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import os
 from pathlib import Path
@@ -77,16 +78,62 @@ def unpack(sevenzip, archive, target, *names):
     part = target.with_name(target.name + ".part")
     shutil.rmtree(part, ignore_errors=True)
     if subprocess.call([sevenzip, "x", "-y", f"-o{part}", archive, *names], stdout=subprocess.DEVNULL):
-        raise ValueError(f"Could not unpack {archive.name}. Check that the drive has about 7 GB free and run setup again.")
+        raise ValueError(f"Could not unpack {archive.name}. Check that the drive has about 4 GB free and run setup again.")
     part.replace(target)
+
+
+def build_record(root):
+    """Identify the finished game: the release's build files and the two programs made from them.
+
+    An update replaces the build files. Going back to an older release replaces the programs.
+    """
+    digest = hashlib.sha256()
+    for path in (*(ROOT / name for name in BUILD_FILES), *(root / "work/game" / name for name in ("GameAssembly.dll", "CcrRuntime.dll"))):
+        digest.update(path.name.encode() + b"\0" + path.read_bytes())
+    return digest.hexdigest()
+
+
+def up_to_date(root):
+    try:
+        return (root / "work/built.txt").read_text() == build_record(root)
+    except OSError:
+        return False
+
+
+@contextmanager
+def only_builder(root):
+    """Stop here if another build or the game itself is using the files that are about to be replaced."""
+    import msvcrt
+    (root / "work").mkdir(parents=True, exist_ok=True)
+    with open(root / "work/building.lock", "w") as lock:
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            sys.exit("The game is already being built. Wait for it to finish.")
+        try:
+            open(root / "work/game/GameAssembly.dll", "r+b").close()
+        except FileNotFoundError:
+            pass
+        except PermissionError:
+            sys.exit("Close the game first. It has to be built again after the update.")
+        yield
 
 
 def prepare(dmg, root):
     if not dmg.exists():
         print("wrong-input game Choose the Mac .app folder or disk image.")
         return 2
+    with only_builder(root):
+        return build(dmg, root)
+
+
+def build(dmg, root):
     print("progress 0.02 Checking build tools")
     bash, sevenzip = build_tools(root)
+    if not up_to_date(root):
+        # A ZIP has no time zone, so its files can look older than what was compiled from the previous ones.
+        for path in (root / "build").glob("*.o"):
+            path.unlink()
     if root != ROOT:
         for name in BUILD_FILES:
             target = root / name
@@ -96,7 +143,47 @@ def prepare(dmg, root):
     env = {**os.environ, "SEVENZIP": sevenzip.as_posix(), "CCR_PYTHON": Path(sys.executable).as_posix()}
     status = subprocess.call([bash, "./setup.sh", dmg.resolve()], cwd=root, env=env)
     if not status:
+        (root / "work/built.txt").write_text(build_record(root))
         print("progress 1 Ready")
+    return status
+
+
+def announce(text):
+    """Print a line. Also show it in the console window that Windows opens when a launcher without one starts this."""
+    print(text)
+    if not sys.stdout.isatty():
+        try:
+            with open("CONOUT$", "w", encoding="utf-8") as console:
+                console.write(text + "\n")
+        except OSError:
+            pass
+
+
+def build_before_play(root, playable, managed):
+    """Build the game when there is none yet or a new release has replaced the files it was built from."""
+    source = None
+    try:
+        # .../Game.app/Contents, as setup.sh saved it. For a disk image that is the copy kept in work/sources.
+        source = Path((root / "work/source.txt").read_text(encoding="utf-8").strip()).parent
+    except (OSError, ValueError):
+        pass
+    if not source or not (source / "Contents").is_dir():
+        if managed and not playable:
+            raise ValueError("Run launcher setup with your Mac 1.2.1 DMG first.")
+        source = None if managed else pick_image()
+    if source:
+        announce("Building the game after the update. This takes a minute or two." if playable else
+                 "Building the game. The first time takes several minutes.")
+        try:
+            status = prepare(source, root)
+        except (ValueError, OSError) as exc:
+            print(exc, file=sys.stderr)
+            status = 1
+    else:
+        status = 1
+    if status and playable and not (root / "work/unfinished.txt").exists():
+        announce("The game could not be updated. Starting the version that was built before.")
+        return 0
     return status
 
 
@@ -115,18 +202,15 @@ def main():
     parser.add_argument("--prepare", type=Path, metavar="MAC_APP_OR_DMG")
     parser.add_argument("--windowed", action="store_true")
     parser.add_argument("--cut", action="store_true", help="Browse the separate Mac cut levels")
-    args = parser.parse_args()
+    args, extra = parser.parse_known_args()  # the rest goes to the game
     data = os.getenv("RECOMPLAUNCHER_DATA")
     root = Path(data).resolve() / "port" if data else ROOT
     if args.prepare:
         return prepare(args.prepare, root)
-    if not (root / "work/game/ChuChu Rocket Universe.exe").is_file():
-        if data:
-            raise ValueError("Run launcher setup with your Mac 1.2.1 DMG first.")
-        image = pick_image()
-        if not image:
-            return 1
-        status = prepare(image, root)
+    game = root / "work/game/ChuChu Rocket Universe.exe"
+    playable = game.is_file() and not (root / "work/unfinished.txt").exists()
+    if not playable or not (up_to_date(root) or (ROOT / ".git").exists()):  # in a source checkout, build when you like
+        status = build_before_play(root, playable, bool(data))
         if status:
             return status
     flags = []
@@ -139,9 +223,8 @@ def main():
         flags.extend(["-screen-fullscreen", "0", "-screen-width", "1280", "-screen-height", "720"])
     if args.cut:
         return subprocess.call([root / "work/venv/Scripts/python.exe", root / "tools/cut_levels.py",
-                                *(["--windowed"] if args.windowed else [])], cwd=root)
-    game = root / "work/game/ChuChu Rocket Universe.exe"
-    return subprocess.call([game, *flags], cwd=game.parent)
+                                *(["--windowed"] if args.windowed else []), *extra], cwd=root)
+    return subprocess.call([game, *flags, *extra], cwd=game.parent)
 
 
 if __name__ == "__main__":

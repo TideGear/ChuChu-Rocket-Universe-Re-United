@@ -8,7 +8,7 @@ A Windows x64 port that builds locally from your own Mac 1.2.1 game. This projec
 
 ## Start on Windows
 
-You only need your own copy of the game, an internet connection for the first build, and a writable folder with about 7 GB free. `ReUnited.exe` uses Python 3.12, Git for Windows and 7-Zip if they are installed, and otherwise downloads portable copies (about 95 MB) into `work/tools`. Nothing is installed on your PC. The first build also downloads about 850 MB of build tools plus Python dependencies.
+You only need your own copy of the game, an internet connection for the first build, and a writable folder with about 4 GB free. `ReUnited.exe` uses Python 3.12, Git for Windows and 7-Zip if they are installed, and otherwise downloads portable copies (about 95 MB) into `work/tools`. Nothing is installed on your PC. The first build also downloads about 850 MB of build tools plus Python dependencies, and deletes the installers once they are unpacked.
 
 To build from a source checkout instead, install Python 3.12 with the Windows py launcher first.
 
@@ -16,7 +16,7 @@ To build from a source checkout instead, install Python 3.12 with the Windows py
 - **Native Android relink (desktop, from iOS 1.3.0)** — Run `py -3.12 tools/build.py android "path\to\iOS.ipa" --relink` to produce a signed 16 KB-aligned Unity `2020.3.12f1` ARM64 APK (`work/android_relink/ReUnited-Android-Real.apk`, hardware-verified on Android 11 ARM64; never auto-installed).
 - **Native macOS / iOS staging (with optional CI binaries)** — Run `py -3.12 tools/build.py macos "path\to\Mac.app"` or `tools/build.py ios "path\to\iOS.ipa"`. `.github/workflows/ci.yml` builds unsigned `libReUnitedMac.dylib` and `ReUnitediOS.framework` (plus Android/Windows/Linux companion builds) without any game files; pass `--dylib <path>` on macOS, or `--framework <path> --pack-ipa` on iOS to pack an unsigned `.ipa` directly on Windows for sideloading with your own Apple ID (Xcode, Sideloadly, AltStore, or SideStore). Alternatively, compile on a Mac with `src/macos/build_macos.sh` / `src/ios/build_ios.sh`.
 - **Linux x64** — Copy the built Windows `work/game/` directory to Linux and launch with `bash tools/play_linux.sh` (Unity `2018.4.7f1` has no native Linux IL2CPP player; uses Wine/Proton + DXVK).
-- **Release ZIP** — Extract the ZIP, place one .dmg or Mac .app beside ReUnited.exe and run it. With no copy present it opens a DMG picker.
+- **Release ZIP** — Extract the ZIP, place one .dmg or Mac .app beside ReUnited.exe and run it. With no copy present it opens a DMG picker. To update, close the game and extract the new ZIP over the same folder. The next start builds the game again, which takes a minute or two and leaves your saves alone.
 - **Source checkout** — Run `py -3.12 tools/build.py windows "D:\Games\My Copy.app"` or pass the path to your Mac DMG. Run `Play.cmd` to play. The game itself is in `work/game`.
 - **RecompLauncher and Quiver** — Select your Mac DMG or .app directory in setup. The package includes the setup manifest. Press Play to start the game.
 - **Decomp Buddy** — Use the Windows ZIP and first-run setup above. This project builds on the player's computer.

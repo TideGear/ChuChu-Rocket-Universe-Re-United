@@ -27,6 +27,8 @@ static int run(std::wstring command, const wchar_t* folder, bool quiet) {
   SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
   HANDLE nul = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, OPEN_EXISTING, 0, nullptr);
   info.dwFlags = STARTF_USESTDHANDLES;
+  static wchar_t title[] = L"ChuChu Rocket! Universe Re-United";
+  info.lpTitle = title;  // for the console window that Windows opens if the program that started this has none
   info.hStdInput = nul;
   info.hStdOutput = quiet ? nul : GetStdHandle(STD_OUTPUT_HANDLE);
   info.hStdError = quiet ? nul : GetStdHandle(STD_ERROR_HANDLE);
@@ -101,7 +103,7 @@ static std::wstring python(const std::wstring& folder) {
     CreateDirectoryW((tools + L"\\unpack").c_str(), nullptr);
     if (run(L"\"" + system + L"\\tar.exe\" -xzf python.tgz -C unpack", tools.c_str(), false) ||
         !MoveFileW((tools + L"\\unpack\\python").c_str(), (tools + L"\\python").c_str())) {
-      fputs("Could not unpack Python 3.12. Check that the drive has about 7 GB free and run setup again.\n", stderr);
+      fputs("Could not unpack Python 3.12. Check that the drive has about 4 GB free and run setup again.\n", stderr);
       return L"";
     }
     RemoveDirectoryW((tools + L"\\unpack").c_str());
