@@ -180,3 +180,49 @@ jobs:
           name: reunited-server-linux
           path: build_linux/ccr-universe-server
           if-no-files-found: error
+
+  android-builder:
+    name: On-device Android Builder APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Install Python Pillow and Android CMake/NDK
+        run: |
+          python3 -m pip install -q pillow
+          SDK_MGR="$(command -v sdkmanager || ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -n1)"
+          yes | "$SDK_MGR" --licenses > /dev/null || true
+          "$SDK_MGR" "platforms;android-35" "build-tools;35.0.0" "cmake;3.22.1" "ndk;27.0.12077973"
+
+      - name: Stage builder assets and pure-Python dependencies
+        run: |
+          python3 tools/stage_android_builder.py
+
+      - name: Build ReUnited-Android-Builder.apk (release)
+        run: |
+          gradle -p android_builder assembleRelease --console=plain
+          mkdir -p dist
+          cp android_builder/app/build/outputs/apk/release/app-release.apk dist/ReUnited-Android-Builder.apk
+          ls -lh dist/ReUnited-Android-Builder.apk
+
+      - name: Verify zero game files in builder APK
+        run: python3 tools/stage_android_builder.py --audit dist/ReUnited-Android-Builder.apk
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: reunited-android-builder-apk
+          path: dist/ReUnited-Android-Builder.apk
+          if-no-files-found: error

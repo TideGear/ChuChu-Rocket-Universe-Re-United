@@ -33,94 +33,108 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def _extract_nsis64(exe_path: Path, out_root: Path) -> int:
+def _extract_nsis64(exe_path: Path, out_root: Path, progress_cb=None) -> int:
     """Extract Unity's 64-bit NSIS-3 fork (36-byte entries, 8 extra header bytes) in pure Python."""
-    raw = exe_path.read_bytes()
-    magic_off = raw.find(b"NullsoftInst")
-    if magic_off < 8:
-        raise ValueError(f"NullsoftInst header not found in {exe_path}")
-    # Unity NSIS64 layout relative to flags dword:
-    #   flags(4) + 0xdeadbeef(4) + "NullsoftInst"(12) + hsz(4) + asz(8) + reserved(4) + csz(4) + payload
-    base = magic_off - 8
-    _, sig = struct.unpack_from("<II", raw, base)
-    if sig != 0xDEADBEEF:
-        raise ValueError(f"Unexpected NSIS signature: {hex(sig)}")
-    hsz, _asz = struct.unpack_from("<IQ", raw, base + 20)
-    csz = struct.unpack_from("<I", raw, base + 36)[0] & 0x7FFFFFFF
-    props = raw[base + 40 : base + 45]
-    hdr_stream = raw[base + 45 : base + 40 + csz]
-    dec = lzma.decompress(
-        props + struct.pack("<Q", 0xFFFFFFFFFFFFFFFF) + hdr_stream,
-        format=lzma.FORMAT_ALONE,
-    )
-    if len(dec) != hsz:
-        raise ValueError(f"Decompressed NSIS header size mismatch: {len(dec)} != {hsz}")
+    with exe_path.open("rb") as fh:
+        # Scan the first 2 MB for NullsoftInst magic (always sits right after the NSIS PE stub).
+        head = fh.read(2 << 20)
+        magic_off = head.find(b"NullsoftInst")
+        if magic_off < 8:
+            raise ValueError(f"NullsoftInst header not found in {exe_path}")
+        # Unity NSIS64 layout relative to flags dword:
+        #   flags(4) + 0xdeadbeef(4) + "NullsoftInst"(12) + hsz(4) + asz(8) + reserved(4) + csz(4) + payload
+        base = magic_off - 8
+        _, sig = struct.unpack_from("<II", head, base)
+        if sig != 0xDEADBEEF:
+            raise ValueError(f"Unexpected NSIS signature: {hex(sig)}")
+        hsz, _asz = struct.unpack_from("<IQ", head, base + 20)
+        csz = struct.unpack_from("<I", head, base + 36)[0] & 0x7FFFFFFF
+        fh.seek(base + 40)
+        hdr_blob = fh.read(csz)
+        props = hdr_blob[:5]
+        hdr_stream = hdr_blob[5:]
+        dec = lzma.decompress(
+            props + struct.pack("<Q", 0xFFFFFFFFFFFFFFFF) + hdr_stream,
+            format=lzma.FORMAT_ALONE,
+        )
+        if len(dec) != hsz:
+            raise ValueError(f"Decompressed NSIS header size mismatch: {len(dec)} != {hsz}")
 
-    blocks = [struct.unpack_from("<II", dec, 4 + i * 8) for i in range(8)]
-    eo, en = blocks[2]
-    so, _ = blocks[3]
-    data_base = base + 40 + csz
+        blocks = [struct.unpack_from("<II", dec, 4 + i * 8) for i in range(8)]
+        eo, en = blocks[2]
+        so, _ = blocks[3]
+        data_base = base + 40 + csz
 
-    def gstr(idx: int) -> str:
-        p = so + idx * 2
-        out = []
-        while p + 1 < len(dec):
-            c = struct.unpack_from("<H", dec, p)[0]
-            p += 2
-            if c == 0:
-                break
-            if c in (1, 2, 3, 4):
+        def gstr(idx: int) -> str:
+            p = so + idx * 2
+            out = []
+            while p + 1 < len(dec):
+                c = struct.unpack_from("<H", dec, p)[0]
                 p += 2
-                continue
-            out.append(chr(c))
-        return "".join(out)
+                if c == 0:
+                    break
+                if c in (1, 2, 3, 4):
+                    p += 2
+                    continue
+                out.append(chr(c))
+            return "".join(out)
 
-    def extract_at(pos: int) -> bytes:
-        raw_len = struct.unpack_from("<I", raw, data_base + pos)[0]
-        is_comp = bool(raw_len & 0x80000000)
-        clen = raw_len & 0x7FFFFFFF
-        payload = raw[data_base + pos + 4 : data_base + pos + 4 + clen]
-        if not is_comp:
-            return payload
-        if payload[:1] == b"\x5d":
-            return lzma.decompress(
-                payload[:5] + struct.pack("<Q", 0xFFFFFFFFFFFFFFFF) + payload[5:],
-                format=lzma.FORMAT_ALONE,
-            )
-        return zlib.decompress(payload, -15)
+        def extract_at(pos: int) -> bytes:
+            fh.seek(data_base + pos)
+            raw_len = struct.unpack("<I", fh.read(4))[0]
+            is_comp = bool(raw_len & 0x80000000)
+            clen = raw_len & 0x7FFFFFFF
+            payload = fh.read(clen)
+            if not is_comp:
+                return payload
+            if payload[:1] == b"\x5d":
+                return lzma.decompress(
+                    payload[:5] + struct.pack("<Q", 0xFFFFFFFFFFFFFFFF) + payload[5:],
+                    format=lzma.FORMAT_ALONE,
+                )
+            return zlib.decompress(payload, -15)
 
-    cur_dir = ""
-    seen = set()
-    count = 0
-    for i in range(en):
-        op, *ps = struct.unpack_from("<9I", dec, eo + i * 36)
-        if op == 11:  # EW_CREATEDIR
-            cur_dir = gstr(ps[0])
-        elif op == 20:  # EW_EXTRACTFILE
-            name = gstr(ps[1])
-            pos = ps[2] | (ps[3] << 32)
-            dclean = cur_dir.lstrip("\\").replace("\\", "/")
-            if not (
-                dclean.startswith("Variations/il2cpp/Release")
-                or dclean == "Data"
-                or "unity_builtin" in name.lower()
-                or "unity default resources" in name.lower()
-            ):
-                continue
-            if (dclean, name) in seen:
-                continue
-            seen.add((dclean, name))
+        cur_dir = ""
+        seen = set()
+        targets: list[tuple[str, str, int]] = []
+        for i in range(en):
+            op, *ps = struct.unpack_from("<9I", dec, eo + i * 36)
+            if op == 11:  # EW_CREATEDIR
+                cur_dir = gstr(ps[0])
+            elif op == 20:  # EW_EXTRACTFILE
+                name = gstr(ps[1])
+                pos = ps[2] | (ps[3] << 32)
+                dclean = cur_dir.lstrip("\\").replace("\\", "/")
+                if not (
+                    dclean.startswith("Variations/il2cpp/Release")
+                    or dclean == "Data"
+                    or "unity_builtin" in name.lower()
+                    or "unity default resources" in name.lower()
+                ):
+                    continue
+                if (dclean, name) in seen:
+                    continue
+                seen.add((dclean, name))
+                targets.append((dclean, name, pos))
+
+        count = 0
+        total = max(1, len(targets))
+        for idx, (dclean, name, pos) in enumerate(targets, start=1):
             dst = out_root / dclean / name
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_bytes(extract_at(pos))
             count += 1
-    return count
+            if progress_cb is not None and (idx == total or idx == 1 or idx % 5 == 0):
+                progress_cb(0.5 + 0.5 * (idx / total), f"Extracting Unity player ({idx}/{total})")
+        return count
 
 
-def ensure_unity_android(work_dir: Path | None = None) -> Path:
+def ensure_unity_android(work_dir: Path | None = None, progress_cb=None) -> Path:
     work = Path(work_dir) if work_dir is not None else ROOT / "work"
     player = work / "unityandroid/player"
     if all((player / rel).is_file() for rel in REQUIRED_FILES):
+        if progress_cb is not None:
+            progress_cb(1.0, "Unity 2020.3.12f1 player ready (cached)")
         return player
 
     dl_dir = work / "dl"
@@ -129,13 +143,30 @@ def ensure_unity_android(work_dir: Path | None = None) -> Path:
     if not exe.is_file() or exe.stat().st_size != INSTALLER_SIZE:
         part = exe.with_suffix(".exe.part")
         print(f"Downloading Unity 2020.3.12f1 Android player -> {exe} ...")
-        urllib.request.urlretrieve(INSTALLER_URL, part)
+        req = urllib.request.Request(INSTALLER_URL, headers={"User-Agent": "ReUnited-Builder"})
+        with urllib.request.urlopen(req, timeout=60) as resp, part.open("wb") as out:
+            got = 0
+            last_pct = -1
+            while True:
+                chunk = resp.read(1 << 18)
+                if not chunk:
+                    break
+                out.write(chunk)
+                got += len(chunk)
+                pct = int(got * 100 / INSTALLER_SIZE)
+                if progress_cb is not None and pct != last_pct:
+                    last_pct = pct
+                    mb_got = got / (1024 * 1024)
+                    mb_tot = INSTALLER_SIZE / (1024 * 1024)
+                    progress_cb(0.45 * min(1.0, got / INSTALLER_SIZE), f"Downloading Unity player ({mb_got:.0f}/{mb_tot:.0f} MB)")
         part.replace(exe)
+    if progress_cb is not None:
+        progress_cb(0.48, "Verifying Unity player SHA-256")
     digest = _sha256(exe)
     if digest != INSTALLER_SHA256:
         raise ValueError(f"SHA-256 mismatch for {exe}: {digest} != {INSTALLER_SHA256}")
 
-    count = _extract_nsis64(exe, player)
+    count = _extract_nsis64(exe, player, progress_cb=progress_cb)
     print(f"Extracted {count} files to {player}")
     missing = [rel for rel in REQUIRED_FILES if not (player / rel).is_file()]
     if missing:

@@ -27,3 +27,10 @@ globalgamemanagers
 *.bundle
 *.unity3d
 AssetBundles/
+/android_builder/.gradle/
+/android_builder/app/build/
+/android_builder/app/.cxx/
+/android_builder/app/src/main/assets/builder/
+/android_builder/app/src/main/python/ccr_tools/
+/android_builder/app/src/main/python/UnityPy/
+/android_builder/app/src/main/python/tpk_ar/

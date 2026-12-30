@@ -5,6 +5,7 @@ Usage:
 """
 import argparse
 from concurrent.futures import ProcessPoolExecutor
+import gc
 import json
 import math
 import os
@@ -221,6 +222,7 @@ def convert_all(
     report_path: Path | None = None,
     workers: int = 8,
     lan_host: str = DEFAULT_LAN_HOST,
+    progress_cb=None,
 ) -> dict:
     t0 = time.time()
     jobs = []
@@ -265,16 +267,33 @@ def convert_all(
     failed = []
     all_notes = {}
 
-    with ProcessPoolExecutor(max_workers=workers) as ex:
-        for src, sh, pv, notes, err in ex.map(_convert_file, jobs):
-            if err:
-                failed.append((src, err))
-                print(f"FAILED {src}:\n{err}", file=sys.stderr)
-            else:
-                total_sh += sh
-                total_pvrtc += pv
-                for n in notes:
-                    all_notes.setdefault(n, []).append(os.path.basename(src))
+    def _handle_result(idx, res):
+        nonlocal total_sh, total_pvrtc
+        src, sh, pv, notes, err = res
+        if err:
+            failed.append((src, err))
+            print(f"FAILED {src}:\n{err}", file=sys.stderr)
+        else:
+            total_sh += sh
+            total_pvrtc += pv
+            for n in notes:
+                all_notes.setdefault(n, []).append(os.path.basename(src))
+        if progress_cb is not None:
+            progress_cb(idx, len(jobs), os.path.basename(src))
+
+    if workers <= 1:
+        # Process smallest-first so UI progress advances immediately and memory stays low.
+        jobs.sort(key=lambda pair: os.path.getsize(pair[0]))
+        for idx, job in enumerate(jobs, start=1):
+            if progress_cb is not None:
+                progress_cb(idx - 1, len(jobs), os.path.basename(job[0]))
+            _handle_result(idx, _convert_file(job))
+            if idx % 20 == 0:
+                gc.collect()
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as ex:
+            for idx, res in enumerate(ex.map(_convert_file, jobs), start=1):
+                _handle_result(idx, res)
 
     meta_out = out_assets / "bin/Data/Managed/Metadata/global-metadata.dat"
     meta_patch = None
