@@ -7,11 +7,11 @@
 namespace {
 constexpr u32 kInLobby = 0x80, kIsHost = 0xa0, kInput = 0xd8;                                                  // GameLobby.InLobby, IsHost, m_lobbyCodeInput
 Held g_lobby;
-Held g_join_pill, g_join_digits, g_join_btn, g_join_online_box, g_paste, g_server_btn, g_join_info;
+Held g_join_pill, g_join_digits, g_join_btn, g_join_online_box, g_paste, g_server_btn, g_name_btn, g_join_info;
 Held g_pill, g_host_digits, g_host_online_box, g_share, g_host_header;
-bool g_decorate, g_join_online, g_join_typing, g_server_typing, g_join_dirty = true, g_server_dirty = true;
+bool g_decorate, g_join_online, g_join_typing, g_join_dirty = true, g_server_dirty = true, g_name_dirty = true;
 MpOnline g_shown;
-std::string g_guest_invite_shown, g_guest_typed, g_server_typed, g_server_shown, g_host_text_shown;
+std::string g_guest_invite_shown, g_guest_typed, g_server_shown, g_name_shown, g_host_text_shown;
 
 void* class_of(Obj o) { return *(void**)o; }
 std::string managed(Obj s) { return s ? rt_utf8(std::wstring((wchar_t*)(s + 0x14), *(int*)(s + 0x10)).c_str()) : ""; }
@@ -86,19 +86,100 @@ void submit_invite(const std::string& raw) {
   g_guest_typed = (shown.size() == 32) ? shown : c; g_guest_invite_shown = format_invite_two_lines(g_guest_typed); g_join_typing = false; g_join_dirty = true;
   call(*(Obj*)(page + kInput), "set_text", {str(c)}); call(page, "Action_EnterLobby");
 }
-SV void clicked_paste(Obj, void*) {
-  if (g_server_typing) {
-    std::string clip = from_clipboard();
-    if (!mp_set_server(clip)) return say("Invalid server", "Copy a server address (host or host:port), then press Paste.");
-    g_server_typing = false; g_join_online = false; g_join_dirty = true; g_server_dirty = true;
-    std::string s = mp_get_server();
-    return say(s.empty() ? "Built-in P2P" : "Server saved", s.empty() ? "Using built-in LAN / Online P2P." : ("Dedicated server set to " + s + ".").c_str());
+void tuck_sparkle(Obj btn_tr) {
+  if (!alive(btn_tr)) return;
+  for (int i = 0, n = unbox<int>(call(btn_tr, "get_childCount")); i < n; ++i) {
+    Obj c = call(btn_tr, "GetChild", {&i}); if (!alive(c)) continue;
+    std::string nm = name_of(c);
+    if (nm.find("Star") != std::string::npos) {
+      V2 anc{0, 1}, piv{.5f, .5f}, pos{18, -10};
+      call(c, "set_anchorMin", {&anc}); call(c, "set_anchorMax", {&anc}); call(c, "set_pivot", {&piv}); call(c, "set_anchoredPosition", {&pos});
+      V3 sc{.68f, .68f, 1.f}; call(c, "set_localScale", {&sc});
+    } else tuck_sparkle(c);
   }
+}
+
+struct PromptCtx { const wchar_t* title; const wchar_t* prompt; const wchar_t* save_lbl; const wchar_t* clear_lbl; std::wstring text; int max_len; };
+static INT_PTR CALLBACK prompt_dlg_proc(HWND hd, UINT msg, WPARAM wp, LPARAM lp) {
+  constexpr int kEdit = 101, kClear = 102, kPrompt = 103;
+  if (msg == WM_INITDIALOG) {
+    auto* ctx = (PromptCtx*)lp; SetWindowLongPtrW(hd, GWLP_USERDATA, (LONG_PTR)ctx);
+    SetWindowTextW(hd, ctx->title); SetDlgItemTextW(hd, kPrompt, ctx->prompt);
+    SetDlgItemTextW(hd, IDOK, ctx->save_lbl); SetDlgItemTextW(hd, kClear, ctx->clear_lbl);
+    SendDlgItemMessageW(hd, kEdit, EM_LIMITTEXT, ctx->max_len, 0);
+    SetDlgItemTextW(hd, kEdit, ctx->text.c_str());
+    SendDlgItemMessageW(hd, kEdit, EM_SETSEL, 0, -1);
+    SetFocus(GetDlgItem(hd, kEdit));
+    return FALSE;
+  }
+  if (msg == WM_COMMAND) {
+    auto* ctx = (PromptCtx*)GetWindowLongPtrW(hd, GWLP_USERDATA);
+    WORD id = LOWORD(wp);
+    if (id == IDOK && ctx) {
+      wchar_t buf[256] = {}; GetDlgItemTextW(hd, kEdit, buf, 255); ctx->text = buf; EndDialog(hd, 1); return TRUE;
+    }
+    if (id == kClear && ctx) { ctx->text.clear(); EndDialog(hd, 2); return TRUE; }
+    if (id == IDCANCEL) { EndDialog(hd, 0); return TRUE; }
+  }
+  return FALSE;
+}
+int win_prompt_dialog(const wchar_t* title, const wchar_t* prompt, const std::string& initial, const wchar_t* save_lbl, const wchar_t* clear_lbl, int max_len, std::string& out) {
+  int wn = MultiByteToWideChar(CP_UTF8, 0, initial.c_str(), -1, nullptr, 0);
+  std::wstring winit(wn > 0 ? wn - 1 : 0, L'\0');
+  if (wn > 1) MultiByteToWideChar(CP_UTF8, 0, initial.c_str(), -1, winit.data(), wn);
+  PromptCtx ctx{title, prompt, save_lbl, clear_lbl, winit, max_len};
+  alignas(4) uint8_t buf[2048] = {}; uint8_t* p = buf;
+  auto align4 = [&] { while (((uintptr_t)p & 3) != 0) *p++ = 0; };
+  auto w16 = [&](uint16_t v) { *(uint16_t*)p = v; p += 2; };
+  auto w32 = [&](uint32_t v) { *(uint32_t*)p = v; p += 4; };
+  auto wstr = [&](const wchar_t* s) { while (*s) w16((uint16_t)*s++); w16(0); };
+  auto* dt = (DLGTEMPLATE*)p;
+  dt->style = DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_SETFONT;
+  dt->dwExtendedStyle = 0; dt->cdit = 5; dt->x = 0; dt->y = 0; dt->cx = 230; dt->cy = 96; p += sizeof(DLGTEMPLATE);
+  w16(0); w16(0); wstr(L""); w16(9); wstr(L"Segoe UI");
+  auto add_item = [&](uint32_t style, int16_t x, int16_t y, int16_t cx, int16_t cy, uint16_t id, uint16_t cls, const wchar_t* txt) {
+    align4(); w32(style); w32(0); w16((uint16_t)x); w16((uint16_t)y); w16((uint16_t)cx); w16((uint16_t)cy); w16(id);
+    w16(0xFFFF); w16(cls); wstr(txt); w16(0);
+  };
+  add_item(WS_CHILD | WS_VISIBLE | SS_LEFT, 12, 10, 206, 22, 103, 0x0082, L"");
+  add_item(WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, 12, 36, 206, 15, 101, 0x0081, L"");
+  add_item(WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 12, 64, 64, 18, IDOK, 0x0080, L"Save");
+  add_item(WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 83, 64, 64, 18, 102, 0x0080, L"Clear");
+  add_item(WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 154, 64, 64, 18, IDCANCEL, 0x0080, L"Cancel");
+  HWND owner = FindWindowW(L"UnityWndClass", nullptr);
+  INT_PTR rc = DialogBoxIndirectParamW(GetModuleHandleW(nullptr), dt, owner, prompt_dlg_proc, (LPARAM)&ctx);
+  if (rc == 1) out = rt_utf8(ctx.text.c_str());
+  else if (rc == 2) out.clear();
+  return (int)rc;
+}
+
+SV void clicked_paste(Obj, void*) {
   submit_invite(from_clipboard());
 }
-SV void clicked_type_invite(Obj, void*) { g_server_typing = false; g_join_typing = true; g_join_dirty = true; }
-SV void clicked_server(Obj, void*) { g_server_typing = !g_server_typing; g_join_typing = false; if (g_server_typing) g_server_typed = mp_get_server(); g_join_dirty = true; g_server_dirty = true; }
-SV void clicked_join_pill(Obj, void*) { g_server_typing = false; g_join_online = !g_join_online; g_join_typing = false; g_join_dirty = true; }
+SV void clicked_type_invite(Obj, void*) { g_join_typing = true; g_join_dirty = true; }
+SV void clicked_server(Obj, void*) {
+  std::string out;
+  int rc = win_prompt_dialog(L"Dedicated Server",
+                             L"Enter server IP or hostname (default port 27890). Click Clear Server for built-in LAN / Online P2P.",
+                             mp_get_server(), L"Save", L"Clear Server", 200, out);
+  if (rc == 0) return;
+  if (!mp_set_server(rc == 2 ? "" : out)) return say("Invalid server", "Use host or host:port, or click Clear Server for built-in P2P.");
+  g_join_online = false; g_join_dirty = true; g_server_dirty = true;
+  std::string s = mp_get_server();
+  say(s.empty() ? "Built-in P2P" : "Server saved", s.empty() ? "Using built-in LAN / Online P2P." : ("Dedicated server set to " + s + ".").c_str());
+}
+SV void clicked_name(Obj, void*) {
+  std::string out;
+  int rc = win_prompt_dialog(L"Player Name",
+                             L"Enter your multiplayer display name (max 24 chars).",
+                             mp_get_player_name(), L"Save", L"Reset", 24, out);
+  if (rc == 0) return;
+  if (!mp_set_player_name(rc == 2 ? "" : out)) return say("Name not allowed", "Please choose a different player name.");
+  g_name_dirty = true;
+  std::string n = mp_get_player_name();
+  say(n.empty() ? "Name reset" : "Name saved", n.empty() ? "Using default player name." : ("Display name set to " + n + ".").c_str());
+}
+SV void clicked_join_pill(Obj, void*) { g_join_online = !g_join_online; g_join_typing = false; g_join_dirty = true; }
 SV void clicked_pill(Obj, void*) { mp_online(!online(mp_state())); }
 
 void draw_pill(Obj pill, bool is_on) {                       // the original has one drawing for each side
@@ -129,14 +210,35 @@ void decorate(Obj page) {
     Obj b = clone(go_of(join), lobby_input); strip(go_of(b)); if (Obj t = deep(b, "[Text - RTLTMP] Join")) setup_readout(t, "PASTE", 22.f, 40.f);
     Obj hb = button_in(b); on_click(hb, clicked_paste); show(go_of(b), false); g_paste.set(b);
 
-    Obj sb = clone(go_of(join), panel); strip(go_of(sb)); place(sb, {{.5f, 1}, {.5f, 1}, {170, -252}, {200, 60}, kMid}); V3 s_one{1, 1, 1}; call(sb, "set_localScale", {&s_one});
-    if (Obj t = deep(sb, "[Text - RTLTMP] Join")) setup_readout(t, "SERVER", 16.f, 26.f);
+    Obj sb = clone(go_of(join), panel); strip(go_of(sb)); place(sb, {{.5f, 1}, {.5f, 1}, {170, -252}, {200, 60}, kMid}); V3 s_one{1, 1, 1}; call(sb, "set_localScale", {&s_one}); tuck_sparkle(sb);
+    if (Obj t = deep(sb, "[Text - RTLTMP] Join")) { place(t, {{0, 0}, {1, 1}, {10, 0}, {-44, 0}, kMid}); setup_readout(t, "SERVER", 16.f, 26.f); }
     Obj sbb = button_in(sb); on_click(sbb, clicked_server); show(go_of(sb), true); g_server_btn.set(sb);
 
-    link(jpb, Down, button_in(join)); link(jpb, RightOf, sbb); link(sbb, LeftOf, jpb); link(sbb, Up, button_in(join)); link(sbb, Down, button_in(create));
+    auto find_custom_card = [&](auto&& self, Obj t) -> Obj {
+      if (!alive(t)) return nullptr;
+      for (int i = 0, n = unbox<int>(call(t, "get_childCount")); i < n; ++i) {
+        Obj c = call(t, "GetChild", {&i}); if (!alive(c)) continue;
+        std::string lo = name_of(c); for (char& ch : lo) ch = (char)tolower((u8)ch);
+        if ((lo.find("custom") != std::string::npos || lo.find("character") != std::string::npos) &&
+            lo.find("text") == std::string::npos && lo.find("header") == std::string::npos &&
+            lo.find("title") == std::string::npos && lo.find("label") == std::string::npos &&
+            lo.find("icon") == std::string::npos && unbox<int>(call(c, "get_childCount")) > 0) return c;
+        if (Obj r = self(self, c)) return r;
+      }
+      return nullptr;
+    };
+    Obj name_parent = root; Rt name_rt{{.5f, .5f}, {.5f, .5f}, {360, -250}, {260, 56}, kMid};
+    if (Obj cc = find_custom_card(find_custom_card, root)) {
+      name_parent = cc; name_rt = {{.5f, 0}, {.5f, 0}, {0, 32}, {260, 56}, kMid};
+    }
+    Obj nb = clone(go_of(join), name_parent); strip(go_of(nb)); place(nb, name_rt); call(nb, "set_localScale", {&s_one}); tuck_sparkle(nb);
+    if (Obj t = deep(nb, "[Text - RTLTMP] Join")) { place(t, {{0, 0}, {1, 1}, {10, 0}, {-44, 0}, kMid}); std::string cn = mp_get_player_name(); setup_readout(t, cn.empty() ? "SET NAME" : ("NAME: " + cn), 14.f, 24.f); }
+    Obj nbb = button_in(nb); on_click(nbb, clicked_name); show(go_of(nb), true); g_name_btn.set(nb);
+
+    link(jpb, Down, button_in(join)); link(jpb, RightOf, sbb); link(sbb, LeftOf, jpb); link(sbb, RightOf, nbb); link(nbb, LeftOf, sbb); link(sbb, Up, button_in(join)); link(sbb, Down, button_in(create));
     link(obb, RightOf, hb); link(hb, LeftOf, obb); link(hb, Up, jpb); link(hb, Down, button_in(create));
     link(button_in(join), Up, jpb); link(button_in(create), Up, button_in(join));
-    g_join_digits.set(jdigits); g_join_btn.set(join); if (info) g_join_info.set(info); g_join_dirty = true; g_server_dirty = true;
+    g_join_digits.set(jdigits); g_join_btn.set(join); if (info) g_join_info.set(info); g_join_dirty = true; g_server_dirty = true; g_name_dirty = true;
   }
   // Host: LAN | ONLINE switch beside Share Game, Share button restored, and Online Invite readout replacing the 4-letter boxes when ONLINE.
   Obj area = must(root, "[Container] [AB] Lobby Code"), share = must(root, "[Button] Share Code"), digits = area ? must(area, "[Container] Digits") : nullptr, cpu = must(root, "[Button] CPU Toggle"), left = must(root, "[Button] Left Map Pack"), right = must(root, "[Button] Right Map Pack"), header = area ? deep(area, "[Text - RTLTMP] Share Game") : nullptr;
@@ -179,30 +281,23 @@ void mp_ui_tick() {
   // Guest Join panel
   if (Obj jp = g_join_pill.get()) show(go_of(jp), !in_lobby && !has_srv);
   if (Obj sb = g_server_btn.get()) show(go_of(sb), !in_lobby);
+  if (Obj nb = g_name_btn.get()) show(go_of(nb), !in_lobby);
+  std::string cur_name = mp_get_player_name();
+  if (cur_name != g_name_shown) { g_name_shown = cur_name; g_name_dirty = true; }
+  if (g_name_dirty) {
+    g_name_dirty = false;
+    if (Obj nb = g_name_btn.get()) if (Obj t = deep(nb, "[Text - RTLTMP] Join")) {
+      place(t, {{0, 0}, {1, 1}, {10, 0}, {-44, 0}, kMid});
+      setup_readout(t, cur_name.empty() ? "SET NAME" : ("NAME: " + cur_name), 14.f, 24.f);
+    }
+  }
   if (!in_lobby) {
-    bool show_box = g_server_typing || (!has_srv && g_join_online);
+    bool show_box = !has_srv && g_join_online;
     if (Obj jd = g_join_digits.get()) show(go_of(jd), !show_box);
     if (Obj jb = g_join_btn.get()) show(go_of(jb), !show_box);
     if (Obj ob = g_join_online_box.get()) show(go_of(ob), show_box);
     if (Obj pb = g_paste.get()) show(go_of(pb), show_box);
-    if (g_server_typing) {
-      std::string typed = managed(scall("UnityEngine", "Input", "get_inputString"));
-      for (char ch : typed) {
-        if (ch == '\b') { if (!g_server_typed.empty()) g_server_typed.pop_back(); g_join_dirty = true; }
-        else if (ch == 27) { g_server_typing = false; g_join_dirty = true; break; }
-        else if (ch == '\n' || ch == '\r') {
-          if (mp_set_server(g_server_typed)) {
-            std::string ns = mp_get_server(); g_server_typing = false; g_join_online = false; g_join_dirty = true; g_server_dirty = true;
-            say(ns.empty() ? "Built-in P2P" : "Server saved", ns.empty() ? "Using built-in LAN / Online P2P." : ("Dedicated server set to " + ns + ".").c_str());
-          } else {
-            say("Invalid server", "Use host or host:port, or leave empty for Local.");
-          }
-          break;
-        } else if ((isalnum((u8)ch) || ch == '.' || ch == ':' || ch == '-' || ch == '[' || ch == ']') && g_server_typed.size() < 128) {
-          g_server_typed += ch; g_join_dirty = true;
-        }
-      }
-    } else if (!has_srv && g_join_online && g_join_typing) {
+    if (!has_srv && g_join_online && g_join_typing) {
       std::string typed = managed(scall("UnityEngine", "Input", "get_inputString"));
       for (char ch : typed) {
         if (ch == '\b') { if (!g_guest_typed.empty()) g_guest_typed.pop_back(); g_join_dirty = true; }
@@ -215,22 +310,20 @@ void mp_ui_tick() {
       if (Obj jp = g_join_pill.get()) place(jp, {{.5f, 1}, {.5f, 1}, {-110, -252}, {320, 56}, kMid});
       if (Obj sb = g_server_btn.get()) {
         place(sb, has_srv ? Rt{{.5f, 1}, {.5f, 1}, {0, -252}, {520, 60}, kMid} : Rt{{.5f, 1}, {.5f, 1}, {170, -252}, {200, 60}, kMid});
-        if (Obj t = deep(sb, "[Text - RTLTMP] Join")) setup_readout(t, has_srv ? ("SERVER: " + srv) : "SERVER", 14.f, 26.f);
+        if (Obj t = deep(sb, "[Text - RTLTMP] Join")) { place(t, {{0, 0}, {1, 1}, {10, 0}, {-44, 0}, kMid}); setup_readout(t, has_srv ? ("SERVER: " + srv) : "SERVER", 14.f, 26.f); }
       }
     }
     if (g_join_dirty) {
       g_join_dirty = false;
       if (!has_srv) if (Obj jp = g_join_pill.get()) draw_pill(jp, g_join_online);
-      std::string box_txt = g_server_typing ? ("Server:\n" + g_server_typed + "_")
-                          : g_join_typing ? (format_invite_two_lines(g_guest_typed) + "_")
+      std::string box_txt = g_join_typing ? (format_invite_two_lines(g_guest_typed) + "_")
                           : (g_guest_invite_shown.empty() ? "Click to type invite\nor press PASTE" : g_guest_invite_shown);
       if (Obj ob = g_join_online_box.get()) if (Obj t = readout_text_in(ob)) setup_readout(t, box_txt, 16.f, 28.f);
       if (Obj ji = g_join_info.get()) {
-        std::string info_txt = g_server_typing ? "Type host[:port] and press Enter (empty = Local, Esc = cancel)."
-                             : has_srv ? ("Dedicated server: " + srv + " — enter a 4-letter code, Create a Game, or Quick Match.")
+        std::string info_txt = has_srv ? ("Dedicated server: " + srv + " — enter a 4-letter code, Create a Game, or Quick Match.")
                              : g_join_online ? "Click the box to type an Online Invite, or press PASTE."
-                             : "Same network? Enter your friend's 4-letter room code and press Join.";
-        setup_readout(ji, info_txt, 14.f, 24.f);
+                             : "Same network? Enter a 4-letter code (Quick Match is LAN-only without a Server).";
+        setup_readout(ji, info_txt, 14.f, 22.f);
       }
     }
   } else {
@@ -252,11 +345,12 @@ void mp_ui_tick() {
       else if (s == MpOnline::Manual && !inv.empty()) { body = format_invite_two_lines(inv); hdr = "Forward TCP 27891"; }
       else body = "Preparing invite...";
     }
-    if (Obj hh = g_host_header.get()) label(hh, hdr);
+    if (Obj hh = g_host_header.get()) { show(go_of(hh), true); label(hh, hdr); }
     if (on && body != g_host_text_shown) { g_host_text_shown = body; if (Obj hob = g_host_online_box.get()) if (Obj t = readout_text_in(hob)) setup_readout(t, body, 16.f, 28.f); }
   } else {
     if (Obj hob = g_host_online_box.get()) show(go_of(hob), false);
     if (Obj hd = g_host_digits.get()) show(go_of(hd), false);
+    if (Obj hh = g_host_header.get()) show(go_of(hh), false);
     g_host_text_shown.clear();
   }
 

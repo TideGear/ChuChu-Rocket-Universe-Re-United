@@ -1,21 +1,30 @@
 # Multiplayer
 
-Everything is set up inside the game. Start it normally and choose **Multiplayer**. Up to four people can play, each on their own PC with their own installation. CPU players can fill the empty seats. There is no split-screen mode.
+Everything is set up inside the game. Start it normally and choose **Multiplayer**. Up to four people can play, each on their own device with their own installation. CPU players can fill the empty seats. There is no split-screen mode.
 
-## On the same network
+## On the same network (LAN)
 
 1. One player chooses **Create a Game** and leaves the switch on **LAN**.
 2. The others type the four letters and press **Join**. There is no address to enter.
 
-**Quick Match** joins another Quick Match game on your network, or starts one with CPU players. It does not look for strangers online.
+Without a dedicated server, **Quick Match** only looks for another Quick Match game on your local network (or starts one with CPU players). It does not matchmake with strangers online.
 
-## Over the internet
+## Over the internet (direct P2P)
 
-1. The host chooses **Create a Game** and sets the switch to **ONLINE**. The game asks the router to open a port.
-2. When it says "You are online", the host presses the **Share** button beside the code. This copies an invite. Send it in any chat.
-3. The others copy that message, choose **Multiplayer** and press **PASTE**.
+1. The host chooses **Create a Game** and sets the switch to **ONLINE**. The game asks the router to open TCP port 27891 via UPnP / NAT-PMP.
+2. When it says "You are online", the host presses the **Share** button beside the code. This copies an invite (and shows it across two lines on screen). Send it in any chat.
+3. Guests switch to **ONLINE** and tap **PASTE**, or tap the invite box to type the code manually (dashes are optional).
 
 The four letters alone are not enough online. The invite also holds the host's internet address and a random key, so send it only to people you want in the game. It stops working when the host switches back to LAN or everyone leaves the lobby.
+
+## Dedicated server (in-game `SERVER` button)
+
+To play through a self-hosted `ccr-universe-server` (for 24/7 lobbies, players behind CGNAT, or online Quick Match):
+
+1. Tap **SERVER** on the Multiplayer screen (available on both Windows and Android).
+2. Enter the server IP or hostname (default port `27890`) and tap **Save**. The address is persisted automatically in `multiplayer_server.txt` beside your save.
+3. Everyone connected to the same server can create/join using 4-letter room codes or use **Quick Match**.
+4. Tap **SERVER** → **Clear Server** at any time to switch immediately back to built-in LAN / Online P2P — no restart required.
 
 ## If friends cannot join
 
@@ -31,10 +40,14 @@ If the host quits the game unexpectedly, guests receive a "Host left" notice and
 
 ## Custom player name
 
-By default, other players see your OS username (or `Player`). To choose a custom multiplayer name (up to 24 characters; `,` and `|` are stripped), either:
+Tap **SET NAME** (or **NAME: ...**) under the Customize card on the Multiplayer screen (Windows and Android) to set your display name (up to 24 characters). It is saved in `player_name.txt` beside your save and filtered with an open-source profanity filter (LDNOOBW) on both the client and server. Generated 4-letter room codes are filtered as well.
+
+As an alternative for headless/scripted setups, you can still:
 
 - Create a text file named `player_name.txt` in your save directory (`%USERPROFILE%\AppData\LocalLow\SEGA\ChuChu Rocket! Universe\` on Windows, or app `files/` on Android) containing the name, or
 - Set the `CCR_PLAYER_NAME` environment variable before launching.
+
+- **Credit:** the offensive-word list is based on the [List of Dirty, Naughty, Obscene, and Otherwise Bad Words](https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words), used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Privacy and safety
 
@@ -52,9 +65,14 @@ By default, other players see your OS username (or `Player`). To choose a custom
 
 ## Verified
 
-On one PC with two copies of the game: LAN join by a typed code, an online invite through the simulated router, a wrong code, matches with CPU players to the final results, return to the lobby, leaving and creating again, and the host quitting. The new buttons work with mouse, keyboard and a simulated controller (both left stick and D-pad). The screens were checked in English, Japanese and Russian.
+- **Two-device cross-platform (Windows x64 Mac 1.2.1 build ↔ ARM64 Android 11 Fire tablet iOS 1.3.0 build):**
+  - Wi‑Fi LAN discovery and join (no dedicated server).
+  - Dedicated `ccr-universe-server` over real Wi‑Fi (numeric IP and DNS hostname), full 20s match with bit-identical state/scores and 0 desyncs, plus 2-device Quick Match on a 3D sphere map.
+  - Real cross-network internet P2P (home broadband UPnP router with port-718 fallback ↔ cellular hotspot tablet using the 32-char Online Invite, zero port forwarding, identical mid-game scores and placements).
+  - Instant live switching between Local (LAN/P2P), Dedicated Server, unreachable-server recovery, and **Clear Server** without restarting or leaving Multiplayer.
+- **Single-device & host tests:** Simulated-router UPnP/NAT-PMP, manual dashless 28-char invites, invalid invite rejection, custom player name filtering, 37 offline achievements, keyboard/mouse/gamepad navigation, and EN/JA/RU layouts.
 
-**Not tested:** two physical PCs, a real router, the real internet, four human players.
+**Not tested:** real Apple hardware (macOS / iOS builds compile cleanly in CI and pass host patcher checks), four simultaneous human players.
 
 ## Original service investigation
 

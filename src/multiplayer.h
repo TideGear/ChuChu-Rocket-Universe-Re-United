@@ -30,6 +30,8 @@ bool mp_take_host_left();                                                   // t
 void mp_set_save_dir(const std::string& dir);                               // set save dir & auto-load multiplayer_server.txt
 bool mp_set_server(const std::string& addr);                                // set dedicated server host[:port] ("" = local LAN/P2P) & persist
 std::string mp_get_server();                                                // current dedicated server host:port, or "" for local
+bool mp_set_player_name(const std::string& name);                           // set custom display name ("" = default), filtered & persisted
+std::string mp_get_player_name();                                           // current custom display name, or "" for default
 
 int mp_run_dedicated(const MpServerConfig& cfg);                            // run standalone HTTP + WebSocket server until stopped
 void mp_stop_dedicated();                                                   // signal-safe stop request for mp_run_dedicated()

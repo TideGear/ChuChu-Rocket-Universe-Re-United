@@ -345,7 +345,7 @@ bool flag(Obj page, uint32_t field) {
 }
 
 Held g_lobby;
-Held g_join_pill, g_join_digits, g_join_btn, g_join_online_box, g_paste_btn, g_server_btn, g_join_info;
+Held g_join_pill, g_join_digits, g_join_btn, g_join_online_box, g_paste_btn, g_server_btn, g_name_btn, g_join_info;
 Held g_host_pill, g_host_digits, g_host_online_box, g_host_share, g_host_header;
 bool g_join_online = false;
 bool g_join_dirty = true;
@@ -356,8 +356,12 @@ std::string g_pending_invite;
 bool g_has_pending_invite = false;
 std::string g_pending_server;
 bool g_has_pending_server = false;
+std::string g_pending_name;
+bool g_has_pending_name = false;
 std::string g_server_shown;
+std::string g_name_shown;
 bool g_server_dirty = true;
+bool g_name_dirty = true;
 MpOnline g_host_shown = MpOnline::Off;
 std::string g_host_text_shown;
 bool g_decorated = false;
@@ -450,8 +454,32 @@ void clicked_type_invite(Obj, void*) {
   rt_android_prompt_invite(g_guest_invite_raw.c_str());
 }
 
+void tuck_sparkle(Obj btn_tr) {
+  if (!alive(btn_tr)) return;
+  for (int i = 0, n = unbox<int>(call(btn_tr, "get_childCount")); i < n; ++i) {
+    Obj c = call(btn_tr, "GetChild", {&i});
+    if (!alive(c)) continue;
+    std::string nm = name_of(c);
+    if (nm.find("Star") != std::string::npos) {
+      V2 anc{0, 1}, piv{0.5f, 0.5f}, pos{18, -10};
+      call(c, "set_anchorMin", {&anc});
+      call(c, "set_anchorMax", {&anc});
+      call(c, "set_pivot", {&piv});
+      call(c, "set_anchoredPosition", {&pos});
+      V3 sc{0.68f, 0.68f, 1.0f};
+      call(c, "set_localScale", {&sc});
+    } else {
+      tuck_sparkle(c);
+    }
+  }
+}
+
 void clicked_server(Obj, void*) {
   rt_android_prompt_server(mp_get_server().c_str());
+}
+
+void clicked_name(Obj, void*) {
+  rt_android_prompt_name(mp_get_player_name().c_str());
 }
 
 void clicked_paste(Obj, void*) {
@@ -560,7 +588,9 @@ void decorate(Obj page) {
       place(sb, {{0.5f, 1}, {0.5f, 1}, {170, -252}, {200, 60}, kMid});
       V3 one{1, 1, 1};
       call(sb, "set_localScale", {&one});
+      tuck_sparkle(sb);
       if (Obj t = deep(sb, "[Text - RTLTMP] Join")) {
+        place(t, {{0, 0}, {1, 1}, {10, 0}, {-44, 0}, kMid});
         setup_readout(t, "SERVER", 16.0f, 26.0f);
       }
       if (Obj hb = button_in(sb)) on_click(hb, clicked_server);
@@ -568,11 +598,63 @@ void decorate(Obj page) {
       g_server_btn.set(sb);
     }
 
+    // 5. Clone [Button] Join Lobby into Player Name button under Customize portrait.
+    auto find_custom_card = [&](auto&& self, Obj t) -> Obj {
+      if (!alive(t)) return nullptr;
+      int n = unbox<int>(call(t, "get_childCount"));
+      for (int i = 0; i < n; ++i) {
+        Obj c = call(t, "GetChild", {&i});
+        if (!alive(c)) continue;
+        std::string nm = name_of(c);
+        std::string lo = nm;
+        for (char& ch : lo) ch = (char)tolower((unsigned char)ch);
+        if ((lo.find("custom") != std::string::npos || lo.find("character") != std::string::npos) &&
+            lo.find("text") == std::string::npos && lo.find("header") == std::string::npos &&
+            lo.find("title") == std::string::npos && lo.find("label") == std::string::npos &&
+            lo.find("icon") == std::string::npos && unbox<int>(call(c, "get_childCount")) > 0) {
+          return c;
+        }
+        if (Obj r = self(self, c)) return r;
+      }
+      return nullptr;
+    };
+    Obj name_parent = root;
+    Rt name_rt{{0.5f, 0.5f}, {0.5f, 0.5f}, {360, -250}, {260, 56}, kMid};
+    Obj cc = find_custom_card(find_custom_card, root);
+    if (cc) {
+      rt_log("mp_ui: NAME button parent=%s", name_of(cc).c_str());
+      name_parent = cc;
+      name_rt = {{0.5f, 0}, {0.5f, 0}, {0, 32}, {260, 56}, kMid};
+    } else {
+      rt_log("mp_ui: Customize card not found; using root bottom-right");
+      for (int i = 0, n = unbox<int>(call(root, "get_childCount")); i < n; ++i) {
+        Obj c = call(root, "GetChild", {&i});
+        if (alive(c)) rt_log("mp_ui: root child[%d]=%s", i, name_of(c).c_str());
+      }
+    }
+    Obj nb = clone(go_of(jbtn), name_parent);
+    if (nb) {
+      strip(go_of(nb));
+      place(nb, name_rt);
+      V3 one{1, 1, 1};
+      call(nb, "set_localScale", {&one});
+      tuck_sparkle(nb);
+      if (Obj t = deep(nb, "[Text - RTLTMP] Join")) {
+        place(t, {{0, 0}, {1, 1}, {10, 0}, {-44, 0}, kMid});
+        std::string cur = mp_get_player_name();
+        setup_readout(t, cur.empty() ? "SET NAME" : ("NAME: " + cur), 14.0f, 24.0f);
+      }
+      if (Obj hb = button_in(nb)) on_click(hb, clicked_name);
+      show(go_of(nb), true);
+      g_name_btn.set(nb);
+    }
+
     g_join_digits.set(jdigits);
     g_join_btn.set(jbtn);
     if (jinfo) g_join_info.set(jinfo);
     g_join_dirty = true;
     g_server_dirty = true;
+    g_name_dirty = true;
   }
 
   // --- Host Lobby Code Panel ---
@@ -661,6 +743,7 @@ void update_host_ui(Obj page, bool host) {
   if (!host) {
     if (Obj hob = g_host_online_box.get()) show(go_of(hob), false);
     if (Obj hd = g_host_digits.get()) show(go_of(hd), false);
+    if (Obj hh = g_host_header.get()) show(go_of(hh), false);
     g_host_shown = s;
     g_host_text_shown.clear();
     return;
@@ -710,7 +793,10 @@ void update_host_ui(Obj page, bool host) {
     }
   }
 
-  if (Obj hh = g_host_header.get()) set_label(hh, hdr);
+  if (Obj hh = g_host_header.get()) {
+    show(go_of(hh), true);
+    set_label(hh, hdr);
+  }
   if (on && body != g_host_text_shown) {
     g_host_text_shown = body;
     if (Obj hob = g_host_online_box.get()) {
@@ -729,6 +815,21 @@ void update_join_ui(bool in_lobby) {
   }
   if (Obj jp = g_join_pill.get()) show(go_of(jp), !in_lobby && !has_srv);
   if (Obj sb = g_server_btn.get()) show(go_of(sb), !in_lobby);
+  if (Obj nb = g_name_btn.get()) show(go_of(nb), !in_lobby);
+  std::string cur_name = mp_get_player_name();
+  if (cur_name != g_name_shown) {
+    g_name_shown = cur_name;
+    g_name_dirty = true;
+  }
+  if (g_name_dirty) {
+    g_name_dirty = false;
+    if (Obj nb = g_name_btn.get()) {
+      if (Obj t = deep(nb, "[Text - RTLTMP] Join")) {
+        place(t, {{0, 0}, {1, 1}, {10, 0}, {-44, 0}, kMid});
+        setup_readout(t, cur_name.empty() ? "SET NAME" : ("NAME: " + cur_name), 14.0f, 24.0f);
+      }
+    }
+  }
   if (in_lobby) {
     if (Obj ob = g_join_online_box.get()) show(go_of(ob), false);
     if (Obj pb = g_paste_btn.get()) show(go_of(pb), false);
@@ -752,6 +853,7 @@ void update_join_ui(bool in_lobby) {
         place(sb, {{0.5f, 1}, {0.5f, 1}, {170, -252}, {200, 60}, kMid});
       }
       if (Obj t = deep(sb, "[Text - RTLTMP] Join")) {
+        place(t, {{0, 0}, {1, 1}, {10, 0}, {-44, 0}, kMid});
         std::string txt = has_srv ? ("SERVER: " + srv) : "SERVER";
         setup_readout(t, txt, 14.0f, 26.0f);
       }
@@ -777,7 +879,7 @@ void update_join_ui(bool in_lobby) {
     } else if (g_join_online) {
       setup_readout(ji, "Tap the box to type an Online Invite, or tap PASTE.", 16.0f, 24.0f);
     } else {
-      setup_readout(ji, "Same Wi-Fi? Enter your friend's 4-letter room code and tap Join.", 16.0f, 24.0f);
+      setup_readout(ji, "Same Wi-Fi? Enter a 4-letter code (Quick Match is LAN-only without a Server).", 14.0f, 22.0f);
     }
   }
 }
@@ -794,6 +896,12 @@ void rt_mp_ui_set_server(const char* addr) {
   std::lock_guard<std::mutex> lk(g_pending_mtx);
   g_pending_server = addr ? addr : "";
   g_has_pending_server = true;
+}
+
+void rt_mp_ui_set_name(const char* name) {
+  std::lock_guard<std::mutex> lk(g_pending_mtx);
+  g_pending_name = name ? name : "";
+  g_has_pending_name = true;
 }
 
 void rt_mp_ui_tick() {
@@ -841,6 +949,8 @@ void rt_mp_ui_tick() {
   bool have_pending = false;
   std::string pending_srv;
   bool have_pending_srv = false;
+  std::string pending_name;
+  bool have_pending_name = false;
   {
     std::lock_guard<std::mutex> lk(g_pending_mtx);
     if (g_has_pending_invite) {
@@ -852,6 +962,24 @@ void rt_mp_ui_tick() {
       pending_srv = std::move(g_pending_server);
       g_has_pending_server = false;
       have_pending_srv = true;
+    }
+    if (g_has_pending_name) {
+      pending_name = std::move(g_pending_name);
+      g_has_pending_name = false;
+      have_pending_name = true;
+    }
+  }
+  if (have_pending_name) {
+    if (mp_set_player_name(pending_name)) {
+      std::string n = mp_get_player_name();
+      if (n.empty()) {
+        rt_android_toast("Name reset to default");
+      } else {
+        rt_android_toast(("Name set to " + n).c_str());
+      }
+      g_name_dirty = true;
+    } else {
+      rt_android_toast("Please choose a different name.");
     }
   }
   if (have_pending_srv) {

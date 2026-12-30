@@ -9,6 +9,7 @@
 //   with optional UPnP + NAT-PMP port mapping, LAN broadcast replies, connection/IP/room limits, and desync logging.
 // Wire format matches tools/lan_protocol.py and tools/lan_server.py.
 #include "multiplayer.h"
+#include "profanity.h"
 
 #ifdef CCR_STANDALONE_MP
 #include <stdarg.h>
@@ -751,6 +752,7 @@ string sanitize_player_name(const string& raw) {
   }
   while (!out.empty() && out.front() == ' ') out.erase(out.begin());
   while (!out.empty() && out.back() == ' ') out.pop_back();
+  if (profanity_contains(out)) return "";
   return out;
 }
 
@@ -1194,6 +1196,7 @@ struct Shared {
   string key;
   string save_dir;
   string dedicated_server;
+  string player_name;
   std::map<string, Remote> invites;
 } g_sh;
 
@@ -1675,7 +1678,7 @@ std::shared_ptr<Lobby> make_room(bool quick) {
   do {
     c.clear();
     for (int i = 0; i < 4; i++) c += "ABCDEFGHJKLMNPQRSTUVWXYZ"[rng()() % 24];
-  } while (g_rooms.count(c));
+  } while (g_rooms.count(c) || profanity_contains(c));
   host_lan();
   return g_rooms[c] = std::make_shared<Lobby>(c, quick);
 }
@@ -1918,6 +1921,10 @@ bool parse_http(Conn* c) {
   string body = c->in.substr(e + 4, n);
   c->in.erase(0, e + 4 + n);
   string pname = sanitize_player_name(h["x-ccr-name"]);
+  if (c->local && !g_dedicated) {
+    string custom = mp_get_player_name();
+    if (!custom.empty()) pname = custom;
+  }
   if (pname.empty() && h.count("authorization")) {
     string auth = h["authorization"];
     if (auth.size() > 7 && (auth.rfind("Bearer ", 0) == 0 || auth.rfind("bearer ", 0) == 0)) auth.erase(0, 7);
@@ -2368,7 +2375,23 @@ void mp_set_save_dir(const std::string& dir) {
   while (!d.empty() && (d.back() == '/' || d.back() == '\\')) d.pop_back();
   std::lock_guard<std::mutex> l(g_sh.mu);
   g_sh.save_dir = d;
-  if (d.empty() || getenv("CCR_LAN")) return;
+  if (d.empty()) return;
+  if (FILE* f = fopen((d + "/player_name.txt").c_str(), "rb")) {
+    char buf[128] = {};
+    size_t nr = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[nr] = '\0';
+    for (size_t i = 0; i < nr; ++i) {
+      if (buf[i] == '\r' || buf[i] == '\n') { buf[i] = '\0'; break; }
+    }
+    string clean = sanitize_player_name(buf);
+    if (!clean.empty()) g_sh.player_name = clean;
+  }
+  if (const char* env = getenv("CCR_PLAYER_NAME"); env && *env) {
+    string clean = sanitize_player_name(env);
+    if (!clean.empty()) g_sh.player_name = clean;
+  }
+  if (getenv("CCR_LAN")) return;
   if (FILE* f = fopen((d + "/multiplayer_server.txt").c_str(), "rb")) {
     char buf[256] = {};
     size_t nr = fread(buf, 1, sizeof(buf) - 1, f);
@@ -2412,6 +2435,44 @@ bool mp_set_server(const std::string& addr) {
 std::string mp_get_server() {
   std::lock_guard<std::mutex> l(g_sh.mu);
   return g_sh.dedicated_server;
+}
+
+bool mp_set_player_name(const std::string& name) {
+  string trimmed = name;
+  if (trimmed.rfind("T:", 0) == 0) trimmed.erase(0, 2);
+  string out;
+  out.reserve(24);
+  for (unsigned char ch : trimmed) {
+    if (ch < 0x20 || ch == 0x7f || ch == ',' || ch == '|') continue;
+    out.push_back((char)ch);
+    if (out.size() >= 24) break;
+  }
+  while (!out.empty() && out.front() == ' ') out.erase(out.begin());
+  while (!out.empty() && out.back() == ' ') out.pop_back();
+  if (!out.empty() && profanity_contains(out)) return false;
+
+  string path;
+  {
+    std::lock_guard<std::mutex> l(g_sh.mu);
+    g_sh.player_name = out;
+    if (!g_sh.save_dir.empty()) path = g_sh.save_dir + "/player_name.txt";
+  }
+  if (!path.empty()) {
+    if (out.empty()) {
+      remove(path.c_str());
+    } else if (FILE* f = fopen(path.c_str(), "wb")) {
+      string line = out + "\n";
+      fwrite(line.data(), 1, line.size(), f);
+      fclose(f);
+    }
+  }
+  rt_log("multiplayer: player name set to %s", out.empty() ? "(default)" : out.c_str());
+  return true;
+}
+
+std::string mp_get_player_name() {
+  std::lock_guard<std::mutex> l(g_sh.mu);
+  return g_sh.player_name;
 }
 
 void mp_online(bool on) {

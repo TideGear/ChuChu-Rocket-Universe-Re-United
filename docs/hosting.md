@@ -38,11 +38,14 @@ Supply your own `game_definitions.bytes` locally (`StreamingAssets/Game Definiti
 
 ### Connecting clients to a dedicated server
 
-- **Windows:** set `CCR_LAN=<server-ip>` before launching (or `CCR_LAN=host:port` if using a custom setup).
+- **Windows & Android (in-game, recommended):** open **Multiplayer**, tap **SERVER**, enter `host` or `host:port` (default port `27890`), and tap **Save**. The address persists across restarts in `multiplayer_server.txt` beside your save. Tap **Clear Server** anytime to switch immediately back to built-in LAN / Online P2P.
+- **Windows (env override):** set `CCR_LAN=<server-ip>` before launching (or `CCR_LAN=host:port` if using a custom port).
 - **Linux:** `bash tools/play_linux.sh --lan <server-ip>`
 - **macOS:** `CCR_LAN=<server-ip> open "Chu Chu Rocket Universe Re-United.app"` (runtime `mmap` interpose overrides the gatekeeper URL in memory; or pass `--lan-host http://<host>:<port>` to `tools/patch_macos.py`). Also supports `CCR_INVITE=<invite-code>` when using embedded mode to pre-register an online invite from a Windows/Linux host.
-- **Android:** pass `--lan-host http://<host>:<port>` when building with `tools/build_android_relink.py` (default `http://127.0.0.1:27890` uses the embedded in-process server).
+- **Android (build-time option):** pass `--lan-host http://<host>:<port>` when building with `tools/build_android_relink.py` (default `http://127.0.0.1:27890` uses the embedded in-process server and allows live switching via the in-game **SERVER** button).
 - **iOS:** pass `--lan-host http://<host>:<port>` when staging with `tools/patch_ios.py` (default `http://127.0.0.1:27890` uses the embedded in-process server). Also supports `CCR_INVITE=<invite-code>` when using embedded mode.
+
+- **Credit:** the offensive-word list is based on the [List of Dirty, Naughty, Obscene, and Otherwise Bad Words](https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words), used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ### Running on Linux (`systemd`)
 

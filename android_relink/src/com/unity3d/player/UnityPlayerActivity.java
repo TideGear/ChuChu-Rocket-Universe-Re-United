@@ -42,6 +42,7 @@ public class UnityPlayerActivity extends Activity implements IUnityPlayerLifecyc
     private static native void nativeInitReUnited(String defsPath, String saveDir, String streamingDir);
     private static native void nativeSubmitOnlineInvite(String text);
     private static native void nativeSetDedicatedServer(String addr);
+    private static native void nativeSetPlayerName(String name);
 
     private static volatile UnityPlayerActivity sInstance;
 
@@ -192,6 +193,34 @@ public class UnityPlayerActivity extends Activity implements IUnityPlayerLifecyc
                         .show();
             } catch (Throwable t) {
                 Log.w("CcrReUnited", "promptDedicatedServer failed: " + t);
+            }
+        });
+    }
+
+    public static void promptPlayerName(final String currentName) {
+        final UnityPlayerActivity act = sInstance;
+        if (act == null) return;
+        final String initial = currentName != null ? currentName : "";
+        act.runOnUiThread(() -> {
+            try {
+                final EditText input = new EditText(act);
+                input.setSingleLine(true);
+                input.setHint("Player (max 24 chars)");
+                input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_PERSON_NAME);
+                input.setFilters(new InputFilter[] { new InputFilter.LengthFilter(24) });
+                input.setText(initial);
+                input.setSelection(input.getText().length());
+
+                new AlertDialog.Builder(act)
+                        .setTitle("Player Name")
+                        .setMessage("Enter your multiplayer display name (max 24 chars).")
+                        .setView(input)
+                        .setPositiveButton("Save", (d, w) -> nativeSetPlayerName(input.getText().toString()))
+                        .setNeutralButton("Reset", (d, w) -> nativeSetPlayerName(""))
+                        .setNegativeButton("Cancel", null)
+                        .show();
+            } catch (Throwable t) {
+                Log.w("CcrReUnited", "promptPlayerName failed: " + t);
             }
         });
     }

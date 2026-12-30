@@ -191,6 +191,34 @@ Java_com_unity3d_player_UnityPlayerActivity_nativeSetDedicatedServer(
   }
 }
 
+void rt_android_prompt_name(const char* current_name) {
+  bool attached = false;
+  JNIEnv* env = acquire_env(&attached);
+  if (!env) return;
+  jmethodID mid = env->GetStaticMethodID(g_act_cls, "promptPlayerName", "(Ljava/lang/String;)V");
+  if (mid) {
+    jstring jt = env->NewStringUTF(current_name ? current_name : "");
+    env->CallStaticVoidMethod(g_act_cls, mid, jt);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (jt) env->DeleteLocalRef(jt);
+  }
+  if (attached) g_jvm->DetachCurrentThread();
+}
+
+extern "C" __attribute__((visibility("default"))) JNIEXPORT void JNICALL
+Java_com_unity3d_player_UnityPlayerActivity_nativeSetPlayerName(
+    JNIEnv* env, jclass, jstring name) {
+  if (!name) {
+    rt_mp_ui_set_name("");
+    return;
+  }
+  const char* utf = env->GetStringUTFChars(name, nullptr);
+  if (utf) {
+    rt_mp_ui_set_name(utf);
+    env->ReleaseStringUTFChars(name, utf);
+  }
+}
+
 extern "C" __attribute__((visibility("default"))) JNIEXPORT void JNICALL
 Java_com_unity3d_player_UnityPlayerActivity_nativeInitReUnited(
     JNIEnv* env, jclass cls, jstring defs_path, jstring save_dir, jstring streaming_dir) {

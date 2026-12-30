@@ -11,7 +11,7 @@ from lan_server import ROOT
 BUILD_FILES = [
     "setup.sh", "build.sh", "requirements.txt", "tools/mac_only.txt",
     *("src/" + name for name in (
-        "achievements.cpp", "achievements_ui.cpp", "achievements.h", "game_ui.h", "medal.h", "multiplayer.cpp", "multiplayer_ui.cpp", "multiplayer.h",
+        "achievements.cpp", "achievements_ui.cpp", "achievements.h", "game_ui.h", "medal.h", "net_words.hpp", "net_word_list.hpp", "profanity.h", "multiplayer.cpp", "multiplayer_ui.cpp", "multiplayer.h",
         "api.cpp", "cxx.cpp", "libc.cpp", "main.cpp", "net.cpp", "plugins.cpp",
         "testinput.cpp", "rt.h", "icall.h")),
     *("tools/" + name + ".py" for name in (
