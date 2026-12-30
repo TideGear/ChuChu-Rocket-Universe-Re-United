@@ -137,6 +137,10 @@ HOOKS = [
 # LegalPlugin.RunLegalFlowCoroutine jumps to "access granted" (0x334bbf).
 if mem[0x334be5:0x334be7] != b'\x4c\x8d': raise ValueError("Unrecognized code in LegalPlugin.RunLegalFlowCoroutine")
 mem[0x334be5:0x334be7] = b'\xeb\xd8'
+# While starting, the game copies iCloud's values over the ones it is about to save. There is no iCloud here, so they are blank and
+# the save lost its story progress until the next save. Cloud.ModifySaveHandler now skips the copy and keeps the local values.
+if mem[0x60af94:0x60af9d] != b'\x49\x83\xc6\x10\x49\x89\x1e\xb0\x01': raise ValueError("Unrecognized code in Cloud.ModifySaveHandler")
+mem[0x60af94:0x60af96] = b'\xeb\x0b'
 hook_thunks = []
 hook_sym_index = {}
 unique_hook_syms = []
