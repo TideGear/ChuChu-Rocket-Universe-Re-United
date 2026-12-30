@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.graphics.Color;
@@ -27,6 +28,7 @@ import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import com.chaquo.python.PyObject;
 import com.chaquo.python.Python;
@@ -48,6 +50,7 @@ public class BuilderActivity extends Activity {
     private static final String GAME_PKG = "com.reunited.ccr.unity";
     private static final int REQ_PICK_IPA = 2001;
     private static final int REQ_UNKNOWN_SOURCES = 2002;
+    private static final int REQ_SAVE_APK = 2003;
     private static final long MIN_FREE_BYTES = 2_500_000_000L;
 
     static {
@@ -67,26 +70,46 @@ public class BuilderActivity extends Activity {
     private ProgressBar bar;
     private Button pickButton;
     private Button installButton;
+    private Button saveButton;
     private Button launchButton;
+    private float density = 1f;
 
     private volatile boolean busy = false;
     private volatile String stepText = "";
     private volatile double stepFrac = 0.0;
     private long startedAt = 0L;
+    private String buildDate = "2026.12.29";
     private File builtApk;
     private boolean pendingInstallAfterPermission = false;
+
+    private String getBuildDate() {
+        try {
+            String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            if (vn != null && !vn.isEmpty()) return vn;
+        } catch (Throwable ignored) {
+        }
+        return "2026.12.29";
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        builtApk = new File(new File(getFilesDir(), "output"), "ChuChuRocketUniverse-ReUnited.apk");
+        buildDate = getBuildDate();
+        builtApk = new File(new File(getFilesDir(), "output"),
+                "ChuChuRocketUniverse-ReUnited-v" + buildDate + ".apk");
 
         float dp = getResources().getDisplayMetrics().density;
+        density = dp;
+        ScrollView scroller = new ScrollView(this);
+        scroller.setFillViewport(true);
+        scroller.setBackgroundColor(Color.parseColor("#101428"));
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER);
-        root.setBackgroundColor(Color.parseColor("#101428"));
-        root.setPadding((int) (40 * dp), (int) (32 * dp), (int) (40 * dp), (int) (32 * dp));
+        root.setPadding((int) (24 * dp), (int) (32 * dp), (int) (24 * dp), (int) (32 * dp));
+        scroller.addView(root, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
 
         TextView title = new TextView(this);
         title.setText("ChuChu Rocket! Universe Re-United");
@@ -96,7 +119,7 @@ public class BuilderActivity extends Activity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("On-Device Android Builder");
+        subtitle.setText("On-Device Android Builder  ·  v" + buildDate);
         subtitle.setTextColor(Color.parseColor("#8FA0FF"));
         subtitle.setTextSize(14);
         subtitle.setGravity(Gravity.CENTER);
@@ -115,22 +138,18 @@ public class BuilderActivity extends Activity {
         root.addView(descView);
 
         buttons = new LinearLayout(this);
-        buttons.setOrientation(LinearLayout.HORIZONTAL);
         buttons.setGravity(Gravity.CENTER);
 
-        pickButton = new Button(this);
-        pickButton.setText("Select iOS IPA");
-        pickButton.setOnClickListener(v -> openIpaPicker());
+        pickButton = makeButton("Select iOS IPA", v -> openIpaPicker());
         buttons.addView(pickButton);
 
-        installButton = new Button(this);
-        installButton.setText("Install Game");
-        installButton.setOnClickListener(v -> installBuiltApk());
+        installButton = makeButton("Install Game", v -> installBuiltApk());
         buttons.addView(installButton);
 
-        launchButton = new Button(this);
-        launchButton.setText("Launch Game");
-        launchButton.setOnClickListener(v -> launchGame());
+        saveButton = makeButton("Save APK As...", v -> openSaveApkPicker());
+        buttons.addView(saveButton);
+
+        launchButton = makeButton("Launch Game", v -> launchGame());
         buttons.addView(launchButton);
 
         root.addView(buttons);
@@ -150,7 +169,9 @@ public class BuilderActivity extends Activity {
         bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(1000);
         bar.setProgressTintList(yellow);
-        working.addView(bar, new LinearLayout.LayoutParams((int) (420 * dp), (int) (18 * dp)));
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, (int) (18 * dp));
+        working.addView(bar, barLp);
 
         LinearLayout timeRow = new LinearLayout(this);
         timeRow.setGravity(Gravity.CENTER);
@@ -167,9 +188,51 @@ public class BuilderActivity extends Activity {
         working.setVisibility(View.GONE);
         root.addView(working);
 
-        setContentView(root);
+        setContentView(scroller);
+        applyResponsiveLayout(getResources().getConfiguration());
         refreshButtons();
         maybeHandleIntentIpa(getIntent());
+    }
+
+    private Button makeButton(String label, View.OnClickListener listener) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setSingleLine(true);
+        b.setOnClickListener(listener);
+        return b;
+    }
+
+    private void applyResponsiveLayout(Configuration cfg) {
+        if (buttons == null) return;
+        float dp = density;
+        int screenWidthDp = cfg.screenWidthDp > 0
+                ? cfg.screenWidthDp
+                : Math.round(getResources().getDisplayMetrics().widthPixels / dp);
+        boolean compact = screenWidthDp < 600;
+        buttons.setOrientation(compact ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        Button[] all = { pickButton, installButton, saveButton, launchButton };
+        for (Button b : all) {
+            if (b == null) continue;
+            LinearLayout.LayoutParams lp = compact
+                    ? new LinearLayout.LayoutParams((int) (240 * dp), LinearLayout.LayoutParams.WRAP_CONTENT)
+                    : new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            if (compact) {
+                lp.setMargins(0, (int) (6 * dp), 0, (int) (6 * dp));
+            } else {
+                lp.setMargins((int) (8 * dp), 0, (int) (8 * dp), 0);
+            }
+            b.setLayoutParams(lp);
+        }
+        if (bar != null) {
+            int maxW = Math.min((int) (420 * dp), Math.max((int) (200 * dp), (int) ((screenWidthDp - 48) * dp)));
+            bar.setLayoutParams(new LinearLayout.LayoutParams(maxW, (int) (18 * dp)));
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        applyResponsiveLayout(newConfig);
     }
 
     @Override
@@ -211,10 +274,11 @@ public class BuilderActivity extends Activity {
         buttons.setVisibility(busy ? View.GONE : View.VISIBLE);
         working.setVisibility(busy ? View.VISIBLE : View.GONE);
         installButton.setVisibility(hasApk ? View.VISIBLE : View.GONE);
+        saveButton.setVisibility(hasApk ? View.VISIBLE : View.GONE);
         launchButton.setVisibility(hasGame ? View.VISIBLE : View.GONE);
         if (!busy && statusView.getText().length() == 0) {
             if (hasApk) {
-                statusView.setText("Built APK is ready to install.");
+                statusView.setText("Built APK is ready. Tap Install Game or Save APK As...");
             } else {
                 statusView.setText("Waiting for iOS 1.3.0 .ipa...");
             }
@@ -241,11 +305,85 @@ public class BuilderActivity extends Activity {
         }
     }
 
+    private void openSaveApkPicker() {
+        if (builtApk == null || !builtApk.isFile()) {
+            statusView.setText("No built APK found yet.");
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/vnd.android.package-archive");
+        intent.putExtra(Intent.EXTRA_TITLE, builtApk.getName());
+        try {
+            startActivityForResult(intent, REQ_SAVE_APK);
+        } catch (ActivityNotFoundException e) {
+            statusView.setText("No file saver available on this device.");
+        }
+    }
+
+    private String displayNameForUri(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                String n = c.getString(0);
+                if (n != null && !n.isEmpty()) return n;
+            }
+        } catch (Throwable ignored) {
+        }
+        return builtApk != null ? builtApk.getName() : ("ChuChuRocketUniverse-ReUnited-v" + buildDate + ".apk");
+    }
+
+    private void exportApkToUri(Uri dstUri) {
+        if (busy || builtApk == null || !builtApk.isFile()) return;
+        busy = true;
+        stepFrac = 0.0;
+        stepText = "Saving APK...";
+        startedAt = SystemClock.elapsedRealtime();
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        refreshButtons();
+        scheduleUiTick();
+
+        new Thread(() -> {
+            try (InputStream in = new java.io.FileInputStream(builtApk);
+                 OutputStream out = getContentResolver().openOutputStream(dstUri, "w")) {
+                if (out == null) throw new IOException("Could not open destination for writing");
+                long total = Math.max(1L, builtApk.length());
+                long copied = 0L;
+                byte[] buf = new byte[262144];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                    copied += n;
+                    stepFrac = Math.min(1.0, (double) copied / total);
+                }
+                out.flush();
+                String savedName = displayNameForUri(dstUri);
+                runOnUiThread(() -> {
+                    busy = false;
+                    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    statusView.setText("Saved APK: " + savedName);
+                    refreshButtons();
+                });
+            } catch (Throwable t) {
+                Log.e(TAG, "Failed saving APK to destination", t);
+                String msg = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+                runOnUiThread(() -> {
+                    busy = false;
+                    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    statusView.setText("Could not save APK: " + msg);
+                    refreshButtons();
+                });
+            }
+        }, "ReUnitedApkExport").start();
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_PICK_IPA && resultCode == RESULT_OK && data != null && data.getData() != null) {
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        if (requestCode == REQ_PICK_IPA) {
             startBuild(data.getData(), null);
+        } else if (requestCode == REQ_SAVE_APK) {
+            exportApkToUri(data.getData());
         }
     }
 
@@ -318,7 +456,7 @@ public class BuilderActivity extends Activity {
                     busy = false;
                     getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                     statusView.setText(String.format(Locale.US,
-                            "Ready to install (%.0f MB). Tap Install Game below.",
+                            "Ready (%.0f MB). Tap Install Game or Save APK As...",
                             builtApk.length() / (1024.0 * 1024.0)));
                     refreshButtons();
                     if (getIntent() == null || !getIntent().getBooleanExtra("no_prompt", false)) {
@@ -439,7 +577,16 @@ public class BuilderActivity extends Activity {
         public boolean onCreate() { return true; }
 
         private File targetFile() {
-            return new File(new File(getContext().getFilesDir(), "output"), "ChuChuRocketUniverse-ReUnited.apk");
+            File outDir = new File(getContext().getFilesDir(), "output");
+            File[] files = outDir.listFiles((d, name) -> name.endsWith(".apk"));
+            if (files != null && files.length > 0) {
+                File newest = files[0];
+                for (File f : files) {
+                    if (f.lastModified() > newest.lastModified()) newest = f;
+                }
+                return newest;
+            }
+            return new File(outDir, "ChuChuRocketUniverse-ReUnited-v2026.12.29.apk");
         }
 
         @Override
