@@ -44,4 +44,5 @@ step "assets"; G=work/game; D="$G/ChuChu Rocket Universe_Data"; V=work/unitywin/
 $PY tools/convert_assets.py "$APP/Resources/Data" "$D" | tail -1
 cp "work/editor/Editor/Data/PlaybackEngines/windowsstandalonesupport/Variations/win64_nondevelopment_mono/Data/Resources/unity default resources" "$D/Resources/"
 cp $V/WindowsPlayer.exe "$G/ChuChu Rocket Universe.exe"; cp $V/UnityPlayer.dll $V/UnityCrashHandler64.exe build/GameAssembly.dll build/CcrRuntime.dll $G/
+[ -f "$APP/Resources/PlayerIcon.icns" ] && $PY tools/app_icon.py win "$APP/Resources/PlayerIcon.icns" "$G/ChuChu Rocket Universe.exe" || true
 step "done: $G/ChuChu Rocket Universe.exe"

@@ -14,6 +14,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+import app_icon
 import unity_android
 import recomp_ios_android
 import convert_ios_android
@@ -191,13 +192,19 @@ def build_apk(
         "-o", str(unaligned),
     ]
     res_dir = ROOT / "android_relink/res"
+    stage_res = stage / "res"
     if res_dir.is_dir():
-        res_flat = stage / "res_flat.zip"
-        subprocess.run(
-            [str(bt / f"aapt2{exe}"), "compile", "--dir", str(res_dir), "-o", str(res_flat)],
-            check=True,
-        )
-        link_cmd.append(str(res_flat))
+        shutil.copytree(res_dir, stage_res)
+    else:
+        stage_res.mkdir(parents=True)
+    icon_src = app_icon.stage_android_icons(ios_app, stage_res)
+    print(f"   Staged Android launcher icons from {icon_src.name}")
+    res_flat = stage / "res_flat.zip"
+    subprocess.run(
+        [str(bt / f"aapt2{exe}"), "compile", "--dir", str(stage_res), "-o", str(res_flat)],
+        check=True,
+    )
+    link_cmd.append(str(res_flat))
     subprocess.run(link_cmd, check=True)
 
     # Insert classes.dex (deflated), all 4 ARM64 .so libraries (ZIP_STORED), and all assets (ZIP_STORED for direct mmap).

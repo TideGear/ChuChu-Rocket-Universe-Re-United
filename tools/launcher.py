@@ -16,7 +16,7 @@ BUILD_FILES = [
         "testinput.cpp", "rt.h", "icall.h")),
     *("tools/" + name + ".py" for name in (
         "source", "lan_protocol", "lan_server", "multiplayer", "cut_levels", "board_preview",
-        "gen", "macho_syms", "machlib", "recomp", "convert_assets",
+        "gen", "macho_syms", "machlib", "recomp", "convert_assets", "app_icon",
         "blob", "msl2hlsl", "shaderconv", "dxc")),
 ]
 

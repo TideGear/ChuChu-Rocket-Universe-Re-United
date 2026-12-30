@@ -17,6 +17,7 @@
 
     <application
         android:label="ChuChu Rocket! Universe"
+        android:icon="@mipmap/ic_launcher"
         android:extractNativeLibs="false"
         android:allowBackup="true"
         android:isGame="true"
