@@ -38,10 +38,13 @@ class Wire(unittest.TestCase):
                 archive.writestr(prefix + "Info.plist", plistlib.dumps({
                     "CFBundleIdentifier": "example.other.id", "CFBundleShortVersionString": "other"}))
                 archive.writestr(prefix + "Data/Raw/" + DEFS, DATA.read_bytes())
+                archive.writestr(prefix + "Data/globalgamemanagers", b"other Unity version")
+                archive.writestr(prefix + "Frameworks/UnityFramework.framework/UnityFramework", b"other code")
                 archive.writestr("extra.txt", "wrapper information")
             _, report, defs = inspect_source(path)
             self.assertEqual(report["server"], "supported")
             self.assertNotEqual(report["windows"], "supported")
+            self.assertIn("Unrecognized", report["android_relink"])
             self.assertEqual(len(Server(defs).packs), 7)
             self.assertEqual(defs, read_definitions(path))
             with self.assertRaisesRegex(ValueError, "Unrecognized"):

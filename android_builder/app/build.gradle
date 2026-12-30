@@ -3,8 +3,10 @@ plugins {
     id("com.chaquo.python")
 }
 
-def ccrVersion = (System.getenv("CCR_VERSION") ?: "2026.12.29.1").replaceFirst("^v", "")
-def ccrDate = ccrVersion ==~ /\d{4}\.\d{1,2}\.\d{1,2}(\.[1-9])?/ ? ccrVersion.split("\\.").collect { it as int } : null
+// The version is set only in the VERSION file at the top of the repository: the date, plus .1 to .9 for more releases on one day.
+def ccrVersion = new File(rootDir.parentFile, "VERSION").text.trim()
+if (!(ccrVersion ==~ /\d{4}\.\d{1,2}\.\d{1,2}(\.[1-9])?/)) throw new GradleException("VERSION is not a date like 2026.12.29 or 2026.12.29.1: " + ccrVersion)
+def ccrDate = ccrVersion.split("\\.").collect { it as int }
 
 android {
     namespace = "com.reunited.ccr.builder"
@@ -14,8 +16,8 @@ android {
         applicationId = "com.reunited.ccr.builder"
         minSdk = 26
         targetSdk = 35
-        versionCode = ccrDate ? ((ccrDate[0] * 100 + ccrDate[1]) * 100 + ccrDate[2]) * 10 + (ccrDate.size() > 3 ? ccrDate[3] : 0) : 1
-        versionName = ccrDate ? ccrVersion : "2026.12.29.1"
+        versionCode = ((ccrDate[0] * 100 + ccrDate[1]) * 100 + ccrDate[2]) * 10 + (ccrDate.size() > 3 ? ccrDate[3] : 0)
+        versionName = ccrVersion
         ndk {
             abiFilters "arm64-v8a"
         }
