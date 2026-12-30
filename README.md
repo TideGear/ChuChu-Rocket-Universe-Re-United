@@ -8,7 +8,9 @@ A Windows x64 port that builds locally from your own Mac 1.2.1 game. This projec
 
 ## Start on Windows
 
-Install Git for Windows, 7-Zip, Python 3.12 with the Windows py launcher and Tk, and the x64 .NET 6 runtime for Il2CppDumper. Use a writable folder with about 6 GB free. The first build downloads about 850 MB of tools plus Python dependencies.
+You only need your own copy of the game, an internet connection for the first build, and a writable folder with about 7 GB free. `ReUnited.exe` uses Python 3.12, Git for Windows and 7-Zip if they are installed, and otherwise downloads portable copies (about 95 MB) into `work/tools`. Nothing is installed on your PC. The first build also downloads about 850 MB of build tools plus Python dependencies.
+
+To build from a source checkout instead, install Python 3.12 with the Windows py launcher first.
 
 - **On-device Android Builder (`ReUnited-Android-Builder.apk`)** — Download from Releases, install on your ARM64 Android 8+ device, pick your iOS 1.3.0 `.ipa`, and let it build and install the full native 60 fps APK directly on-device (no PC required; downloads the Unity `2020.3.12f1` Android player once from Unity's servers and caches it).
 - **Native Android relink (desktop, from iOS 1.3.0)** — Run `py -3.12 tools/build.py android "path\to\iOS.ipa" --relink` to produce a signed 16 KB-aligned Unity `2020.3.12f1` ARM64 APK (`work/android_relink/ReUnited-Android-Real.apk`, hardware-verified on Android 11 ARM64; never auto-installed).

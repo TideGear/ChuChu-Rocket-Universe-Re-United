@@ -29,7 +29,7 @@ def package():
     if compiler is None:
         raise RuntimeError("No C++ compiler found (expected work/llvm/*/bin/clang++.exe, clang++, or g++).")
     subprocess.run([str(compiler), "-O2", "-static", "-municode", "-s", "-Wl,--no-insert-timestamp",
-                    str(ROOT / "src/launcher.cpp"), "-o", str(exe)], check=True)
+                    str(ROOT / "src/launcher.cpp"), "-o", str(exe), "-lbcrypt"], check=True)
     out = build / "ReUnited-windows-x64.zip"
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for name in FILES:

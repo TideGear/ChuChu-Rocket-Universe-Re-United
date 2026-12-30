@@ -139,6 +139,17 @@ jobs:
           if (Test-Path "C:\msys64\mingw64\bin") { $env:PATH = "C:\msys64\mingw64\bin;$env:PATH" }
           python tools/package.py
 
+      # As on a PC without Python, Git or 7-Zip: the packaged program has to fetch its own copies.
+      - name: Check that setup supplies its own tools
+        shell: pwsh
+        run: |
+          Expand-Archive build/ReUnited-windows-x64.zip "$env:RUNNER_TEMP/fresh test"
+          $env:CCR_PORTABLE_TOOLS = "1"
+          & "$env:RUNNER_TEMP/fresh test/ReUnited.exe" --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/fresh test/work/tools/python/python.exe" tests/test_build_tools.py "$env:RUNNER_TEMP/fresh test"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Check Python syntax and run zero-game-file tests
         shell: pwsh
         run: |

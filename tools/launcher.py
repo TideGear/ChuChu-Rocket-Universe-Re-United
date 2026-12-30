@@ -1,5 +1,6 @@
 """Windows first-run setup and player entry point, also used by the launcher manifest."""
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -21,26 +22,79 @@ BUILD_FILES = [
 ]
 
 
+def fetch(name, url, sha256, folder):
+    """Download a file once. Return its path after checking its SHA-256."""
+    path = folder / name
+    if not path.is_file():
+        part = folder / (name + ".part")
+        curl = Path(os.environ["SystemRoot"], "System32/curl.exe")
+        if subprocess.call([curl, "-sSLf", "--retry", "3", "-o", part, url]):
+            raise ValueError(f"Could not download {name}. Check your internet connection and run setup again.")
+        part.replace(path)
+    with path.open("rb") as stream:
+        actual = hashlib.file_digest(stream, "sha256").hexdigest()
+    if actual != sha256:
+        path.unlink()
+        raise ValueError(f"The download of {name} was damaged. Run setup again.")
+    return path
+
+
+def build_tools(root):
+    """Return Git Bash and 7-Zip: the installed ones, or else portable copies kept in work/tools."""
+    installed = os.getenv("CCR_PORTABLE_TOOLS") != "1"  # 1 ignores them, to test a PC without them
+    tools = root / "work/tools"
+    sevenzip = Path(os.getenv("SEVENZIP", "C:/Program Files/7-Zip/7z.exe"))
+    if not installed or not sevenzip.is_file():
+        sevenzip = tools / "7zip/7z.exe"
+        if not sevenzip.is_file():
+            print("progress 0.03 Downloading 7-Zip (2 MB)")
+            tools.mkdir(parents=True, exist_ok=True)
+            url = "https://github.com/ip7z/7zip/releases/download/26.07/"
+            small = fetch("7zr.exe", url + "7zr.exe",
+                          "62eaefc9b69b9e9946438f552ba465521988c10611ed5e703e6bbb15747f2beb", tools)
+            full = fetch("7z2607-x64.exe", url + "7z2607-x64.exe",
+                         "8e060d5a418d7f546bfe731676c8eccf7955f529f17b15a33bf4059200c37e49", tools)
+            unpack(small, full, tools / "7zip")
+    git = shutil.which("git.exe")
+    found = [Path(git).parents[n] / "bin/bash.exe" for n in (1, 2)] if git else []
+    found.append(Path("C:/Program Files/Git/bin/bash.exe"))
+    bash = next((p for p in found if installed and p.is_file() and (p.parents[1] / "usr/bin/cygpath.exe").is_file()), None)
+    if not bash:
+        bash = tools / "git/bin/bash.exe"
+        if not bash.is_file():
+            print("progress 0.04 Downloading Git Bash (67 MB)")
+            tools.mkdir(parents=True, exist_ok=True)
+            name = "PortableGit-2.56.1.2-64-bit.7z.exe"
+            archive = fetch(name, "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/" + name,
+                            "61c3b2828a05e801c8b0f70abfd6df3d8af8c25dfd117d96aadb28f6f326f391", tools)
+            unpack(sevenzip, archive, tools / "git", "bin", "etc", "usr", "ucrt64/bin", "ucrt64/etc")
+            archive.unlink()
+    return bash, sevenzip
+
+
+def unpack(sevenzip, archive, target, *names):
+    """Unpack beside the target first, so an interrupted run is never taken for a finished one."""
+    part = target.with_name(target.name + ".part")
+    shutil.rmtree(part, ignore_errors=True)
+    if subprocess.call([sevenzip, "x", "-y", f"-o{part}", archive, *names], stdout=subprocess.DEVNULL):
+        raise ValueError(f"Could not unpack {archive.name}. Check that the drive has about 7 GB free and run setup again.")
+    part.replace(target)
+
+
 def prepare(dmg, root):
     if not dmg.exists():
         print("wrong-input game Choose the Mac .app folder or disk image.")
         return 2
     print("progress 0.02 Checking build tools")
-    git = shutil.which("git.exe")
-    bash = Path(git).parents[1] / "bin/bash.exe" if git else Path("C:/Program Files/Git/bin/bash.exe")
-    if not bash.is_file():
-        raise ValueError("Install Git for Windows with Git Bash.")
-    if not Path(os.getenv("SEVENZIP", "C:/Program Files/7-Zip/7z.exe")).is_file():
-        raise ValueError("Install 7-Zip or set SEVENZIP to the full Windows path to 7z.exe.")
-    if not shutil.which("dotnet.exe"):
-        raise ValueError("Install the x64 .NET runtime for Il2CppDumper (net6.0).")
+    bash, sevenzip = build_tools(root)
     if root != ROOT:
         for name in BUILD_FILES:
             target = root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, target)
     print("progress 0.08 Preparing tools and building the Windows game")
-    status = subprocess.call([bash, "./setup.sh", dmg.resolve()], cwd=root)
+    env = {**os.environ, "SEVENZIP": sevenzip.as_posix(), "CCR_PYTHON": Path(sys.executable).as_posix()}
+    status = subprocess.call([bash, "./setup.sh", dmg.resolve()], cwd=root, env=env)
     if not status:
         print("progress 1 Ready")
     return status
