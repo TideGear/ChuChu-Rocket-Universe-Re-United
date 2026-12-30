@@ -1,23 +1,32 @@
 // The Achievements page and the unlock banner, built inside the game's own Unity UI from its own sprites, fonts and
 // text styles. No game asset is copied: everything is looked up in the running game. Only the medals are drawn (medal.h).
 //
-// The page uses the Settings dialog's "Support tvOS" screen, which the Mac and Windows versions never show. The dialog
+// Shared by Windows and Mac (game version Mac 1.2.1) and by Android, iPhone and iPad (iOS 1.3.0). All but Windows build it
+// through android_rt/rt_ach_ui.cpp.
+//
+// The page uses the Settings dialog's "Support tvOS" screen, which neither version shows. The dialog
 // therefore supplies the panel, the title bar, the transition and the Back button.
 #include "game_ui.h"
 #include "medal.h"
 #include <math.h>
 #include <time.h>
 #include <algorithm>
+#include <chrono>
 #include <deque>
 #include <initializer_list>
 #include <map>
 #include <mutex>
 #include <string>
 #include <tuple>
-void mp_ui_tick();                                            // multiplayer_ui.cpp
-extern void* g_canvas_set_mode;                               // api.cpp
+void mp_ui_tick();                                            // multiplayer_ui.cpp (others: rt_ach_ui.cpp)
+extern void* g_canvas_set_mode;                               // api.cpp (others: rt_ach_ui.cpp); null on iPhone and iPad
 
 namespace {
+#ifdef CCR_GAME_130
+constexpr u32 kMachine = 0xf8, kSetState = 0x12b96a0, kSetStateMethod = 0x1e866b8; constexpr int kSmallestMip = 1;
+#else
+constexpr u32 kMachine = 0xf0, kSetState = 0xb2cbe0, kSetStateMethod = 0x18aace0; constexpr int kSmallestMip = 4;   // DXT5 blocks
+#endif
 constexpr int kSupport = 9;                                   // SettingsPage.State.Support
 constexpr int32_t kAchievements = -413680688;                 // Strings.BUTTONS_SETTINGS_ACHIEVEMENTS
 // ---------------------------------------------------------------- the medals
@@ -39,15 +48,19 @@ Obj symbol_sprite(const char* name) {
   each_loaded("UnityEngine", "AssetBundle", [&](Obj b) {
     if (name_of(b) != "ui/common") return false; Obj names = call(b, "GetAllAssetNames");
     for (u64 i = 0, n = names ? *(u64*)(names + 0x18) : 0; i < n && !from; i++) {
-      Obj e = ((Obj*)(names + 0x20))[i]; if (!rt_utf8(std::wstring((wchar_t*)(e + 0x14), *(int*)(e + 0x10)).c_str()).ends_with(file)) continue;
+      Obj e = ((Obj*)(names + 0x20))[i]; if (!utf8(e).ends_with(file)) continue;
       Obj m = call(b, "LoadAsset(System.String,System.Type)", {e, type_of("UnityEngine", "Material")}); if (alive(m)) from = call(m, "get_mainTexture");
     }
     return true;
   });
-  int size = alive(from) ? unbox<int>(call(from, "get_width")) : 0, dxt5 = 12, clamp = 1, keep = 32, zero = 0; u8 yes = 1, no = 0; if (!size || size & (size - 1)) { rt_log("achievements: %s has no texture", name); return sprite(name); }
-  static auto mk = api<SV Obj (*)(void*)>("_il2cpp_object_new"); static void* tex = find_il2cpp_class("UnityEngine", "Texture2D"); Obj t = mk(tex); invoke(tex, t, ".ctor", {&size, &size, &dxt5, &yes}); if (!alive(t)) return sprite(name);
+  int size = alive(from) ? unbox<int>(call(from, "get_width")) : 0, format = alive(from) ? unbox<int>(call(from, "get_format")) : 0, clamp = 1, keep = 32, zero = 0; u8 yes = 1, no = 0; if (!size || size & (size - 1)) { rt_log("achievements: %s has no texture", name); return sprite(name); }
+#ifdef CCR_HOSTED
+  static auto support = reinterpret_cast<int (*)()>(api<void* (*)(const char*)>("_il2cpp_resolve_icall")("UnityEngine.SystemInfo::GetCopyTextureSupport"));
+  if (!support || !(support() & 1)) return sprite(name);       // CopyTextureSupport.Basic: some OpenGL ES 3.0 and 3.1 devices lack it
+#endif
+  static auto mk = api<SV Obj (*)(void*)>("_il2cpp_object_new"); static void* tex = find_il2cpp_class("UnityEngine", "Texture2D"); Obj t = mk(tex); invoke(tex, t, ".ctor", {&size, &size, &format, &yes}); if (!alive(t)) return sprite(name);
   call(t, "Apply", {&no, &yes}); call(t, "set_wrapMode", {&clamp}); call(t, "set_hideFlags", {&keep});
-  for (int m = 0, w = size; w >= 4; m++, w /= 2) scall("UnityEngine", "Graphics", "CopyTexture", {from, &zero, &m, &zero, &zero, &w, &w, t, &zero, &m, &zero, &zero});
+  for (int m = 0, w = size; w >= kSmallestMip; m++, w /= 2) scall("UnityEngine", "Graphics", "CopyTexture", {from, &zero, &m, &zero, &zero, &w, &w, t, &zero, &m, &zero, &zero});
   float unit = 100, rect[4] = {0, 0, (float)size, (float)size}; V2 mid = kMid; Obj s = scall("UnityEngine", "Sprite", "Create", {t, rect, &mid, &unit}); if (!alive(s)) return sprite(name);
   call(s, "set_hideFlags", {&keep}); h.set(s); return s;
 }
@@ -63,7 +76,13 @@ Obj medal(Obj p, const AchRow& a, V2 at, float size) {         // at: from the m
 struct Page { Held screen, root, area, content, thumb; float scroll = 0, target = 0, max = 0, view = 1, full = 0, drag = 0; bool dragging = false; } g_page;
 const char* const kButtons = "[Container] Settings/[Container] [AB] Main Buttons/";
 
-std::string date(int64_t at) { time_t t = (time_t)at; struct tm lt{}; char b[32] = ""; if (at > 0 && !localtime_s(&lt, &t)) strftime(b, sizeof b, "%Y-%m-%d", &lt); return b; }
+std::string date(int64_t at) { time_t t = (time_t)at; struct tm lt{}; char b[32] = "";
+#ifdef CCR_HOSTED
+  bool ok = localtime_r(&t, &lt);
+#else
+  bool ok = !localtime_s(&lt, &t);
+#endif
+  if (at > 0 && ok) strftime(b, sizeof b, "%Y-%m-%d", &lt); return b; }
 
 void build(Obj screen, Obj content_root) {
   if (Obj old = g_page.root.get()) destroy(go_of(old));
@@ -72,7 +91,7 @@ void build(Obj screen, Obj content_root) {
   Obj card_text = button("[Container] Settings Toggles/[Container] [scriptAnim 0.20] Music Toggle/[Text - RTLTMP] Music");
   Obj body_text = find(screen, "[Text - RTLTMP] [scriptAnim 0.2] Support Text"), link = find(screen, "[Text - RTLTMP] [scriptAnim 0.23] Support Link");
   Obj title = find(screen, "[Container] [scriptAnim 0.15] Title");
-  if (!card_base || !card_text || !body_text || !title) return;
+  if (!card_base || !card_text || !body_text || !title) { rt_log("achievements: the Settings page lacks part %d", !card_base ? 1 : !card_text ? 2 : !body_text ? 3 : 4); return; }
   show(go_of(body_text), false); if (link) show(go_of(link), false);
   for (int i = 0, n = unbox<int>(call(title, "get_childCount")); i < n; i++) {
     Obj c = call(title, "GetChild", {&i}); if (!name_of(c).starts_with("[Text")) continue;
@@ -132,17 +151,35 @@ void page_tick(unsigned pad, float pad_y, float dt) {
 struct Banner { UiText heading; std::string corner; UiText title, body; std::string icon; bool unlock; AchRow row; }; std::mutex g_mu; std::deque<Banner> g_queue;
 Held g_banner, g_panel; float g_time;
 
+// iPhone builds of Unity cannot make a canvas that covers the screen. There the banner goes on one of the game's own.
+Obj screen_canvas() {
+  Obj best = nullptr; int rank = 0;
+  each_loaded("UnityEngine", "Canvas", [&](Obj c) {
+    int mode = unbox<int>(call(c, "get_renderMode"), 2); if (mode == 2 || !unbox<u8>(call(c, "get_isRootCanvas")) || !unbox<u8>(call(c, "get_enabled")) || !unbox<u8>(call(go_of(c), "get_activeInHierarchy"))) return false;
+    int r = (mode == 0 ? 200000 : 100000) + unbox<int>(call(c, "get_sortingOrder")); if (r > rank) rank = r, best = c;    // an overlay canvas first
+    return false;
+  });
+  return best;
+}
+void set_layer(Obj t, int layer) { call(go_of(t), "set_layer", {&layer}); for (int i = 0, n = unbox<int>(call(t, "get_childCount")); i < n; i++) set_layer(call(t, "GetChild", {&i}), layer); }
+
 bool banner_build(const Banner& b) {
   Style s{loaded("TMPro", "TMP_FontAsset", "TT Supermolot Black SDF"), loaded("UnityEngine", "Material", "TT Supermolot Black SDF Title (Outline, Shadow)"), {1, 1, 1, 1}};
   if (!s.font) return false;                                  // still loading: try again on a later frame
-  Obj root = node(nullptr, "Banner", {{0, 0}, {0, 0}, {0, 0}, {0, 0}, kMid}), go = go_of(root);
-  scall("UnityEngine", "Object", "DontDestroyOnLoad", {go});
-  Obj canvas = add(go, "UnityEngine", "Canvas"); int order = 30000; call(canvas, "set_sortingOrder", {&order});
+  Obj host = g_canvas_set_mode ? nullptr : screen_canvas(); if (!g_canvas_set_mode && !host) return false;
+  Obj root = node(host ? tr_of(go_of(host)) : nullptr, "Banner", host ? Rt{{1, 1}, {1, 1}, {0, 0}, {0, 0}, {1, 1}} : Rt{{0, 0}, {0, 0}, {0, 0}, {0, 0}, kMid}), go = go_of(root);
+  if (!host) scall("UnityEngine", "Object", "DontDestroyOnLoad", {go});
+  Obj canvas = add(go, "UnityEngine", "Canvas"); int order = 30000; u8 above_all = 1; if (host) call(canvas, "set_overrideSorting", {&above_all}); call(canvas, "set_sortingOrder", {&order});
   int channels = 25; call(canvas, "set_additionalShaderChannels", {&channels});                                                  // TexCoord1, Normal and Tangent, which TextMesh Pro's shader reads
   if (g_canvas_set_mode) reinterpret_cast<void (*)(Obj, int)>(g_canvas_set_mode)(canvas, 0);                                   // ScreenSpaceOverlay; a new canvas is in world space
-  int mode = unbox<int>(call(canvas, "get_renderMode"), -1); if (mode) rt_log("banner canvas has render mode %d", mode);
-  Obj scaler = add(go, "UnityEngine.UI", "CanvasScaler"); int with_screen = 1; V2 ref{2436, 1370}; float half = .5f;
-  call(scaler, "set_uiScaleMode", {&with_screen}); call(scaler, "set_referenceResolution", {&ref}); call(scaler, "set_matchWidthOrHeight", {&half});
+  int mode = unbox<int>(call(canvas, "get_renderMode"), -1); if (mode && !host) rt_log("banner canvas has render mode %d", mode);
+  if (host) {
+    struct Rect { float x, y, w, h; }; Rect size = unbox<Rect>(call(tr_of(go_of(host)), "get_rect")); float k = size.w > 0 && size.h > 0 ? sqrtf(size.w / 2436 * (size.h / 1370)) : 1;   // what the scaler below works out
+    V3 scale{k, k, 1}; call(root, "set_localScale", {&scale});
+  } else {
+    Obj scaler = add(go, "UnityEngine.UI", "CanvasScaler"); int with_screen = 1; V2 ref{2436, 1370}; float half = .5f;
+    call(scaler, "set_uiScaleMode", {&with_screen}); call(scaler, "set_referenceResolution", {&ref}); call(scaler, "set_matchWidthOrHeight", {&half});
+  }
   Obj panel = node(root, "Panel", {{1, 1}, {1, 1}, {24, 300}, {900, 214}, {1, 1}});                             // runs off the right edge, like the game's own headers
   // The game's title tab, upside down: it hangs from the top of the screen with its round corner below. The extra height hides the
   // flat edge above the screen, also while the panel overshoots.
@@ -154,6 +191,7 @@ bool banner_build(const Banner& b) {
   if (!b.corner.empty()) text(panel, {{1, 1}, {1, 1}, {-64, -20}, {200, 46}, {1, 1}}, pale, 34, 18, Right, false, 0, b.corner);
   text(panel, {{0, .5f}, {1, .5f}, {84, 2}, {-264, 72}, kMid}, s, 56, 26, Left, false, b.title.id, b.title.text);
   text(panel, {{0, 0}, {1, 0}, {84, 20}, {-264, 50}, {.5f, 0}}, s, 36, 18, Left, false, b.body.id, b.body.text);
+  if (host) set_layer(root, unbox<int>(call(go_of(host), "get_layer")));
   g_banner.set(go); g_panel.set(panel); g_time = 0; return true;
 }
 void banner_tick(float dt) {
@@ -183,23 +221,27 @@ void ach_ui_unlocked(const AchRow& row) { std::lock_guard<std::mutex> l(g_mu); g
 void ui_banner(UiText heading, std::string corner, UiText title, UiText body, const char* icon) { std::lock_guard<std::mutex> l(g_mu); g_queue.push_back({heading, corner, title, body, icon, false, {}}); }
 
 void ach_ui_open() {
-  Obj page = nullptr; each_loaded("Hardlight.UI", "SettingsPage", [&](Obj p) { if (!*(Obj*)(p + 0xf0) || !unbox<u8>(call(go_of(p), "get_activeInHierarchy"))) return false; page = p; return true; });
+  Obj page = nullptr; each_loaded("Hardlight.UI", "SettingsPage", [&](Obj p) { if (!*(Obj*)(p + kMachine) || !unbox<u8>(call(go_of(p), "get_activeInHierarchy"))) return false; page = p; return true; });
   if (!page) { rt_log("achievements: the Settings page is not open"); return; }
   Obj root = tr_of(go_of(page)); if (!name_of(root).starts_with("[AB] Content Root")) root = find(root, "[AB] Content Root");
-  Obj screen = root ? find(root, "[Container] Support tvOS") : nullptr; if (!screen) return;
-  g_page.screen.set(screen); build(screen, root); if (!g_page.root.get()) return;
-  void* method = *game<void**>(0x18aace0);                    // MethodInfo of StateMachine<SettingsPage.State>.SetState, filled in when the page opened
-  game<SetState>(0xb2cbe0)(*(void**)(page + 0xf0), kSupport, 1, nullptr, nullptr, method);
+  Obj screen = root ? find(root, "[Container] Support tvOS") : nullptr; if (!screen) { rt_log("achievements: the Settings page has no %s", root ? "spare screen" : "content"); return; }
+  g_page.screen.set(screen); build(screen, root); if (!g_page.root.get()) { rt_log("achievements: the page was not built"); return; }
+  void* method = *game<void**>(kSetStateMethod);                    // MethodInfo of StateMachine<SettingsPage.State>.SetState, filled in when the page opened
+  game<SetState>(kSetState)(*(void**)(page + kMachine), kSupport, 1, nullptr, nullptr, method);
   rt_log("achievements page opened");
 }
 
 // SettingsPage.Action_OnBack sends the Support screen back to Legal. Ours was opened from the first screen.
-extern "C" __declspec(dllexport) SV void ccr_settings_back(void* machine, int state, int force, void* a, void* b, void* method) {
-  game<SetState>(0xb2cbe0)(machine, page_visible() ? 0 : state, force, a, b, method);
+extern "C"
+#ifndef CCR_HOSTED
+__declspec(dllexport)
+#endif
+SV void ccr_settings_back(void* machine, int state, int force, void* a, void* b, void* method) {
+  game<SetState>(kSetState)(machine, page_visible() ? 0 : state, force, a, b, method);
 }
 
 void ach_ui_tick(unsigned pad_buttons, float pad_y) {
-  static LARGE_INTEGER freq, last; LARGE_INTEGER now; QueryPerformanceCounter(&now); if (!freq.QuadPart) { QueryPerformanceFrequency(&freq); last = now; }
-  float dt = std::min(.1f, (float)((double)(now.QuadPart - last.QuadPart) / freq.QuadPart)); last = now;
+  using Clock = std::chrono::steady_clock; static auto last = Clock::now(); auto now = Clock::now();
+  float dt = std::min(.1f, std::chrono::duration<float>(now - last).count()); last = now;
   page_tick(pad_buttons, pad_y, dt); mp_ui_tick(); banner_tick(dt);
 }

@@ -2,7 +2,7 @@ name: Build Companion Runtimes
 
 on:
   push:
-    branches: [master, main, in-game-multiplayer]
+    branches: [master, main]          # other branches: open a pull request or start the workflow by hand
   pull_request:
   workflow_dispatch:
 
@@ -19,9 +19,13 @@ jobs:
       - name: Build x86_64 libReUnitedMac.dylib
         run: |
           mkdir -p dist/ReUnitediOS.framework
-          clang++ -arch x86_64 -std=c++20 -O2 -dynamiclib -DCCR_STANDALONE_MP \
+          clang++ -arch x86_64 -mmacosx-version-min=10.15 -std=c++20 -O2 -dynamiclib -DCCR_STANDALONE_MP \
             -install_name "@executable_path/../Frameworks/libReUnitedMac.dylib" \
             src/macos/reunited_mac.cpp \
+            src/apple/rt_apple.cpp \
+            src/android_rt/rt_profile.cpp \
+            src/android_rt/rt_mp_ui.cpp \
+            src/android_rt/rt_ach_ui.cpp \
             src/multiplayer.cpp \
             -o dist/libReUnitedMac.dylib
           lipo -info dist/libReUnitedMac.dylib
@@ -33,6 +37,10 @@ jobs:
             -std=c++20 -O2 -dynamiclib -DCCR_STANDALONE_MP \
             -install_name "@rpath/ReUnitediOS.framework/ReUnitediOS" \
             src/ios/reunited_ios.cpp \
+            src/apple/rt_apple.cpp \
+            src/android_rt/rt_profile.cpp \
+            src/android_rt/rt_mp_ui.cpp \
+            src/android_rt/rt_ach_ui.cpp \
             src/multiplayer.cpp \
             -o dist/ReUnitediOS.framework/ReUnitediOS
           cp src/ios/Info.plist dist/ReUnitediOS.framework/Info.plist
@@ -86,6 +94,7 @@ jobs:
             -Wl,-z,max-page-size=16384 \
             -Wl,-soname,libccr_android_rt.so \
             -Wl,--export-dynamic \
+            -Wl,--no-undefined \
             -static-libstdc++ \
             src/android_rt/*.cpp \
             src/multiplayer.cpp \

@@ -1,4 +1,6 @@
 #include "rt_android.h"
+#include "../achievements.h"
+#include "rt_stack_args.h"
 
 #include <android/log.h>
 #include <dlfcn.h>
@@ -10,6 +12,7 @@
 #include <sys/mman.h>
 #include <time.h>
 
+#include <atomic>
 #include <string>
 #include <unordered_map>
 
@@ -18,13 +21,24 @@ const CcrAndroidHeader* g_hdr = nullptr;
 
 static std::unordered_map<std::string, void*> g_syms;
 static std::unordered_map<std::string, void*> g_exports;
-static void* (*g_orig_string_new)(const char*) = nullptr;
 static std::string g_streaming_dir;
 
 void rt_set_streaming_assets_dir(const char* dir) {
   g_streaming_dir = dir ? dir : "";
   rt_log("streamingAssetsPath override set: %s", g_streaming_dir.c_str());
 }
+
+static std::string g_game_save_dir;                          // empty: the app's own folder
+void rt_set_game_save_dir(const char* dir) {
+  g_game_save_dir = dir ? dir : "";
+  rt_log("persistentDataPath override set: %s", g_game_save_dir.c_str());
+}
+static constexpr char kSavePath[] = "UnityEngine.Application::get_persistentDataPath";
+static bool is_save_path_icall(const char* name) {
+  constexpr size_t n = sizeof(kSavePath) - 1;
+  return name && !g_game_save_dir.empty() && strncmp(name, kSavePath, n) == 0 && (name[n] == '\0' || name[n] == '(');
+}
+static void* ccr_get_persistent_data_path() { return rt_il2cpp_string_new(g_game_save_dir.c_str()); }
 
 static bool is_streaming_assets_icall(const char* name) {
   if (!name) return false;
@@ -44,12 +58,53 @@ static void* ccr_get_streaming_assets_path() {
   return rt_il2cpp_string_new(g_streaming_dir.c_str());
 }
 
-static void ccr_video_player_prepare(void* self) {
-  rt_log("video: skipping incompatible HEVC splash VideoPlayer::Prepare");
-  if (!g_img_base || !self) return;
+// The intro. Unity's Android video player cannot show it: the shader it needs is not in the iOS game's data, and it cannot
+// fall back when a decoder refuses a clip. Android's own player shows it above the game instead (IntroVideo.java), while
+// SplashScreen waits for Prepare. Reporting an error afterwards makes SplashScreen move on, as it does for any clip it cannot play.
+static uint32_t g_intro_player = 0;                          // GC handle of the waiting VideoPlayer
+static std::atomic<bool> g_intro_done{false};
+static bool g_intro_seen = false;                            // SplashScreen has stored its coroutine
+void rt_intro_finished() { g_intro_done = true; }
+
+static void intro_release(void* video_player) {
   // VideoPlayer::InvokeErrorReceivedCallback_Internal(VideoPlayer source, string errorStr, MethodInfo*)
   using ErrCb = void (*)(void*, void*, void*);
-  reinterpret_cast<ErrCb>(g_img_base + 0x171C22C)(self, rt_il2cpp_string_new("Android video skipped"), nullptr);
+  reinterpret_cast<ErrCb>(g_img_base + 0x171C22C)(video_player, rt_il2cpp_string_new("Played by Android"), nullptr);
+}
+
+static void ccr_video_player_prepare(void* self) {
+  if (!g_img_base || !self) return;
+  static auto handle_new = reinterpret_cast<uint32_t (*)(void*, int)>(rt_img_export("_il2cpp_gchandle_new"));
+  g_intro_done = g_intro_seen = false;
+  if (!g_intro_player && handle_new && rt_intro_play()) {
+    g_intro_player = handle_new(self, 0);
+    return;
+  }
+  rt_log("video: the intro could not be started");
+  intro_release(self);
+}
+
+static void intro_tick() {
+  if (!g_intro_player) return;
+  static auto target = reinterpret_cast<uint8_t* (*)(uint32_t)>(rt_img_export("_il2cpp_gchandle_get_target"));
+  static auto handle_free = reinterpret_cast<void (*)(uint32_t)>(rt_img_export("_il2cpp_gchandle_free"));
+  uint8_t* player = target(g_intro_player);
+  bool waiting = player && *reinterpret_cast<void**>(player + 0x10);   // Object.m_CachedPtr: null once destroyed
+  if (waiting) {
+    // A tap skips the intro after the first run: SplashScreen then drops its coroutine, and nobody waits for us any more.
+    auto* on_error = *reinterpret_cast<uint8_t**>(player + 0x38);      // VideoPlayer.errorReceived
+    auto* splash = on_error ? *reinterpret_cast<uint8_t**>(on_error + 0x20) : nullptr;
+    bool running = splash && *reinterpret_cast<void**>(splash + 0x48); // SplashScreen.m_runSplashScreenCoroutine
+    // Prepare is called from the coroutine's first step, before StartCoroutine has returned the value to store.
+    if (running) g_intro_seen = true;
+    waiting = running || !g_intro_seen;
+  }
+  if (waiting && !g_intro_done) return;
+  handle_free(g_intro_player);
+  g_intro_player = 0;
+  rt_log("intro: %s", waiting ? "finished" : "skipped");
+  if (waiting) intro_release(player);
+  rt_intro_stop();
 }
 
 void rt_log(const char* fmt, ...) {
@@ -64,39 +119,6 @@ void rt_log(const char* fmt, ...) {
 void* rt_img_export(const char* name) {
   auto it = g_exports.find(name);
   return it == g_exports.end() ? nullptr : it->second;
-}
-
-void* rt_il2cpp_string_new(const char* utf8) {
-  if (!g_orig_string_new) {
-    g_orig_string_new = reinterpret_cast<void* (*)(const char*)>(rt_img_export("_il2cpp_string_new"));
-  }
-  return g_orig_string_new ? g_orig_string_new(utf8 ? utf8 : "") : nullptr;
-}
-
-void rt_il2cpp_string_to_utf8(const void* str_obj, char* out, size_t out_sz) {
-  if (!out || out_sz == 0) return;
-  out[0] = '\0';
-  if (!str_obj) return;
-  const auto* p = static_cast<const uint8_t*>(str_obj);
-  int32_t len = 0;
-  memcpy(&len, p + 0x10, 4);
-  if (len <= 0 || len > 4096) return;
-  const auto* w = reinterpret_cast<const uint16_t*>(p + 0x14);
-  size_t pos = 0;
-  for (int32_t i = 0; i < len && pos + 4 < out_sz; ++i) {
-    uint32_t cp = w[i];
-    if (cp < 0x80) {
-      out[pos++] = static_cast<char>(cp);
-    } else if (cp < 0x800) {
-      out[pos++] = static_cast<char>(0xC0 | (cp >> 6));
-      out[pos++] = static_cast<char>(0x80 | (cp & 0x3F));
-    } else {
-      out[pos++] = static_cast<char>(0xE0 | (cp >> 12));
-      out[pos++] = static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-      out[pos++] = static_cast<char>(0x80 | (cp & 0x3F));
-    }
-  }
-  out[pos] = '\0';
 }
 
 static void __attribute__((noreturn)) ccr_missing_import(const char* name) {
@@ -251,6 +273,7 @@ int ccr_il2cpp_init(const char* domain_name) {
     add_fn("UnityEngine.Application::get_streamingAssetsPath",
            reinterpret_cast<void*>(ccr_get_streaming_assets_path));
   }
+  if (!g_game_save_dir.empty()) add_fn(kSavePath, reinterpret_cast<void*>(ccr_get_persistent_data_path));
   add_fn("UnityEngine.Video.VideoPlayer::Prepare",
          reinterpret_cast<void*>(ccr_video_player_prepare));
   rt_register_extra_icalls(add_fn);
@@ -269,9 +292,14 @@ void ccr_il2cpp_add_internal_call(const char* name, void* method) {
   using Fn = void (*)(const char*, void*);
   if (!g_streaming_dir.empty() && is_streaming_assets_icall(name)) {
     method = reinterpret_cast<void*>(ccr_get_streaming_assets_path);
+  } else if (is_save_path_icall(name)) {
+    method = reinterpret_cast<void*>(ccr_get_persistent_data_path);
   } else if (is_video_prepare_icall(name)) {
     method = reinterpret_cast<void*>(ccr_video_player_prepare);
   }
+  static constexpr char kCanvasMode[] = "UnityEngine.Canvas::set_renderMode";
+  if (name && strncmp(name, kCanvasMode, sizeof(kCanvasMode) - 1) == 0) g_canvas_set_mode = method;
+  method = stack_args::wrap(name, method);
   reinterpret_cast<Fn>(g_img_base + g_hdr->orig_il2cpp_add_internal_call)(name, method);
 }
 
@@ -280,6 +308,7 @@ void* ccr_il2cpp_resolve_icall(const char* name) {
   if (!g_streaming_dir.empty() && is_streaming_assets_icall(name)) {
     return reinterpret_cast<void*>(ccr_get_streaming_assets_path);
   }
+  if (is_save_path_icall(name)) return reinterpret_cast<void*>(ccr_get_persistent_data_path);
   if (is_video_prepare_icall(name)) {
     return reinterpret_cast<void*>(ccr_video_player_prepare);
   }
@@ -318,6 +347,18 @@ void* ccr_il2cpp_class_get_method_from_name(void* klass, const char* name, int a
   return res;
 }
 
+// Unity calls static start-up methods before its own managers (time, scenes) exist, and engine calls crash until then.
+// A method running on a scene component proves that it is up.
+static bool engine_running(void* obj) {
+  static bool running = false;
+  if (running || !obj) return running;
+  static auto subclass_of = reinterpret_cast<bool (*)(void*, void*, bool)>(rt_img_export("_il2cpp_class_is_subclass_of"));
+  static void* component = find_il2cpp_class("UnityEngine", "MonoBehaviour");
+  running = subclass_of && component && subclass_of(*static_cast<void**>(obj), component, false);
+  if (running) rt_log("engine running");
+  return running;
+}
+
 __attribute__((visibility("default")))
 void* ccr_il2cpp_runtime_invoke(const void* method, void* obj, void** params, void** exc) {
   if (!method) {
@@ -337,7 +378,7 @@ void* ccr_il2cpp_runtime_invoke(const void* method, void* obj, void** params, vo
   static auto orig = reinterpret_cast<void* (*)(const void*, void*, void**, void**)>(
       rt_img_export("_il2cpp_runtime_invoke"));
   void* res = orig ? orig(method, obj, params, exc) : nullptr;
-  if (g_have_main_tid && (!exc || *exc == nullptr) && pthread_equal(pthread_self(), g_unity_main_tid)) {
+  if (g_have_main_tid && (!exc || *exc == nullptr) && pthread_equal(pthread_self(), g_unity_main_tid) && engine_running(obj)) {
     static uint64_t s_last_ms = 0;
     struct timespec ts{};
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -345,6 +386,12 @@ void* ccr_il2cpp_runtime_invoke(const void* method, void* obj, void** params, vo
     if (now_ms - s_last_ms >= 100ULL) {
       s_last_ms = now_ms;
       rt_mp_ui_tick();
+    }
+    static uint64_t s_ach_ms = 0;
+    if (now_ms - s_ach_ms >= 4ULL) {
+      s_ach_ms = now_ms;
+      intro_tick();
+      rt_ach_tick();
     }
   }
   return res;

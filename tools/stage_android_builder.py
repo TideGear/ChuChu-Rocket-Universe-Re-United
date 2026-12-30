@@ -47,8 +47,10 @@ RT_SOURCES = [
     ROOT / "src/android_rt/rt_cxx.cpp",
     ROOT / "src/android_rt/rt_darwin.cpp",
     ROOT / "src/android_rt/rt_plugins.cpp",
+    ROOT / "src/android_rt/rt_profile.cpp",
     ROOT / "src/android_rt/rt_net.cpp",
     ROOT / "src/android_rt/rt_mp_ui.cpp",
+    ROOT / "src/android_rt/rt_ach_ui.cpp",
     ROOT / "src/multiplayer.cpp",
 ]
 
@@ -106,6 +108,7 @@ def _build_rt_so(sdk: Path, out_so: Path) -> None:
         "-Wl,-z,max-page-size=16384",
         "-Wl,-soname,libccr_android_rt.so",
         "-Wl,--export-dynamic",
+        "-Wl,--no-undefined",
         "-static-libstdc++",
         *map(str, RT_SOURCES),
         "-llog", "-landroid", "-ldl", "-lm", "-lc",

@@ -15,6 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import build_android_relink
 import convert_ios_android
+import recomp_ios_android
+from test_native_patchers import check_untrue_texts
 
 WORK = ROOT / "work"
 OUT_DIR = WORK / "android_relink"
@@ -117,6 +119,7 @@ def check_apk_and_assets():
 
     bt, _android_jar, _clang, ext, exe = build_android_relink._android_tools()
     assert APK_PATH.is_file(), f"Missing built APK: {APK_PATH}"
+    check_untrue_texts(ROOT / "work/ipa/Payload/ChuChu.app/Data/Raw/Language Strings", ASSETS_DIR / "Language Strings")
 
     # 10. APK 16KB alignment and v2+v3 signing
     run([bt / f"zipalign{exe}", "-c", "-P", "16", "4", APK_PATH])
@@ -351,19 +354,13 @@ def main():
     print(run([PY, ROOT / "tools/recomp_ios_android.py", UF_PATH, LIBIL2CPP, REPORT]).strip())
 
     # 3. Compile libccr_android_rt.so (includes embedded cross-platform multiplayer server)
-    rt_srcs = [
-        ROOT / "src/android_rt/rt_main.cpp",
-        ROOT / "src/android_rt/rt_cxx.cpp",
-        ROOT / "src/android_rt/rt_darwin.cpp",
-        ROOT / "src/android_rt/rt_plugins.cpp",
-        ROOT / "src/android_rt/rt_net.cpp",
-        ROOT / "src/multiplayer.cpp",
-    ]
+    rt_srcs = build_android_relink.RT_SOURCES
     run([
         CLANGXX, "-std=c++20", "-shared", "-O2", "-fPIC", "-DCCR_STANDALONE_MP",
         "-Wl,-z,max-page-size=16384",
         "-Wl,-soname,libccr_android_rt.so",
         "-Wl,--export-dynamic",
+        "-Wl,--no-undefined",
         "-static-libstdc++",
         *rt_srcs,
         "-llog", "-landroid", "-ldl", "-lm", "-lc",
@@ -425,7 +422,7 @@ def main():
     assert "advance_loc: 4 to 0x2e80c" in snippet, f"Bad Mode-3 advance_loc:\n{snippet}"
     print(f".eh_frame OK: {cie_count} CIEs, {fde_count} FDEs ({report['eh_frame_stats']['lsda']} LSDA), 0 errors, Mode-3 exact")
 
-    # 9. Verify all 85 ARM64 branch patches (4 op + 81 plugin/objc/FairPlay) decode to b 0x227...
+    # 9. Verify all 87 ARM64 branch patches (4 op + 83 plugin/objc/game hooks) decode to b 0x227...
     ccr_text_va = int(report["segments"]["ccr_text_va"], 16)
     all_patches = [int(x, 16) for x in report["op_patches"]] + [int(p["va"], 16) for p in report["plugin_patches"]]
     for va in all_patches:
@@ -435,6 +432,10 @@ def main():
         tgt = int(m.group(1), 16)
         assert ccr_text_va <= tgt < ccr_text_va + 0x10000, f"Patch target out of .ccr_text: {hex(va)} -> {hex(tgt)}"
     print(f"Branch patches OK: {len(all_patches)}/{len(all_patches)} decode to valid B -> .ccr_text")
+
+    for va, _old, new in recomp_ios_android.CODE_EDITS:
+        dis = run([OBJDUMP, "-d", f"--start-address={hex(va)}", f"--stop-address={hex(va + 4)}", LIBIL2CPP])
+        assert f"{new:08x}" in dis, f"Code edit at {hex(va)} is missing:\n{dis}"
 
     # 10-13. Stage 2B APK & converted assets verification
     check_apk_and_assets()

@@ -9,10 +9,12 @@ import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.content.res.Resources;
 import android.os.Bundle;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.util.Log;
+import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Window;
@@ -24,6 +26,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.Enumeration;
+import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -39,12 +42,48 @@ public class UnityPlayerActivity extends Activity implements IUnityPlayerLifecyc
         System.loadLibrary("ccr_android_rt");
     }
 
-    private static native void nativeInitReUnited(String defsPath, String saveDir, String streamingDir);
+    private static native void nativeInitReUnited(String defsPath, String saveDir, String streamingDir, String gameDir);
     private static native void nativeSubmitOnlineInvite(String text);
     private static native void nativeSetDedicatedServer(String addr);
     private static native void nativeSetPlayerName(String name);
+    private static native void nativeSetLocale(String lang, String country);
+    private static native void nativeSetPadY(float y);
+    private static native void nativeIntroFinished();
 
     private static volatile UnityPlayerActivity sInstance;
+
+    private IntroVideo mIntro;
+    private boolean mResumed;
+    private boolean mInSettings;       // Android's file access screen is open; the game starts when we come back
+
+    /** Called by the game when it wants to play its intro. nativeIntroFinished() always follows, unless stopIntro() came first. */
+    public static void playIntro() {
+        final UnityPlayerActivity act = sInstance;
+        if (act == null) throw new IllegalStateException("no activity");
+        act.runOnUiThread(() -> {
+            if (act.mIntro == null) act.mIntro = new IntroVideo(act, () -> nativeIntroFinished());
+        });
+    }
+
+    public static void stopIntro() {
+        final UnityPlayerActivity act = sInstance;
+        if (act == null) return;
+        act.runOnUiThread(() -> {
+            if (act.mIntro != null) act.mIntro.close();
+            act.mIntro = null;
+        });
+    }
+
+    /** The system's language and region. Java still uses the old codes of three languages on some versions. */
+    private static void sendLocale() {
+        Locale loc = Resources.getSystem().getConfiguration().getLocales().get(0);
+        String lang = loc.getLanguage();
+        if (lang.equals("iw")) lang = "he";
+        else if (lang.equals("in")) lang = "id";
+        else if (lang.equals("ji")) lang = "yi";
+        String country = loc.getCountry();
+        nativeSetLocale(lang, country.length() == 2 ? country : "");
+    }
 
     public static String getClipboardText() {
         final UnityPlayerActivity act = sInstance;
@@ -318,16 +357,38 @@ public class UnityPlayerActivity extends Activity implements IUnityPlayerLifecyc
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(savedInstanceState);
         sInstance = this;
+        if (SaveFolder.shouldAsk(this)) {
+            SaveFolder.ask(this, () -> mInSettings = true, this::startGame);
+        } else {
+            startGame();
+        }
+    }
+
+    private void startGame() {
+        if (mUnityPlayer != null || isDestroyed()) return;
         File saDir = new File(getFilesDir(), "sa");
         extractStreamingAssets(saDir);
         File defsFile = new File(saDir, "Game Definitions/game_definitions.bytes");
+        sendLocale();
+        File saves = SaveFolder.get(this);
         nativeInitReUnited(
                 defsFile.isFile() ? defsFile.getAbsolutePath() : "",
-                getFilesDir().getAbsolutePath(),
-                saDir.getAbsolutePath());
+                saves != null ? saves.getAbsolutePath() : getFilesDir().getAbsolutePath(),
+                saDir.getAbsolutePath(),
+                saves != null ? saves.getAbsolutePath() : "");
         mUnityPlayer = new UnityPlayer(this, this);
         setContentView(mUnityPlayer);
         mUnityPlayer.requestFocus();
+        if (mResumed) {
+            mUnityPlayer.resume();
+            mUnityPlayer.windowFocusChanged(hasWindowFocus());
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code == SaveFolder.REQUEST) startGame();
     }
 
     @Override
@@ -342,11 +403,13 @@ public class UnityPlayerActivity extends Activity implements IUnityPlayerLifecyc
     @Override
     protected void onNewIntent(Intent intent) {
         setIntent(intent);
-        mUnityPlayer.newIntent(intent);
+        if (mUnityPlayer != null) mUnityPlayer.newIntent(intent);
     }
 
     @Override
     protected void onDestroy() {
+        if (mIntro != null) mIntro.close();
+        mIntro = null;
         if (sInstance == this) sInstance = null;
         if (mUnityPlayer != null) mUnityPlayer.destroy();
         super.onDestroy();
@@ -367,12 +430,19 @@ public class UnityPlayerActivity extends Activity implements IUnityPlayerLifecyc
     @Override
     protected void onPause() {
         super.onPause();
+        mResumed = false;
+        nativeSetPadY(0);
         if (mUnityPlayer != null) mUnityPlayer.pause();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        mResumed = true;
+        if (mInSettings) {
+            mInSettings = false;
+            startGame();
+        }
         if (mUnityPlayer != null) mUnityPlayer.resume();
     }
 
@@ -408,6 +478,20 @@ public class UnityPlayerActivity extends Activity implements IUnityPlayerLifecyc
             return mUnityPlayer.injectEvent(event);
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    /** Unity reads the controller itself. This only copies the stick for the Achievements page, which scrolls with it. */
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (event.isFromSource(InputDevice.SOURCE_JOYSTICK) && event.getActionMasked() == MotionEvent.ACTION_MOVE) {
+            float down = 0;
+            for (int axis : new int[] {MotionEvent.AXIS_Y, MotionEvent.AXIS_RZ, MotionEvent.AXIS_HAT_Y}) {
+                float v = event.getAxisValue(axis);
+                if (Math.abs(v) > Math.abs(down)) down = v;
+            }
+            nativeSetPadY(Math.abs(down) < 0.2f ? 0 : -down);
+        }
+        return super.dispatchGenericMotionEvent(event);
     }
 
     @Override

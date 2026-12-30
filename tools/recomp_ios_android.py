@@ -68,7 +68,15 @@ OBJC_DIRECT_PATCHES = [
 # Extra game-logic patch sites (FairPlay register already no-op on Mac; make explicit no-op on Android)
 GAME_PATCHES = [
     (0xE096C4, "FPBundleIntegration$$Register"),
+    # Tail call to SetState: Back from the Achievements page returns to the first Settings screen (ccr_settings_back).
+    (0xD776C4, "Hardlight.UI.SettingsPage$$Action_OnBack+0xd8"),
+    # The Game Center button on the title and pause screens stays hidden (ccr_hide_game_center).
+    (0xE0DEF8, "GameCenterAccessPointWrapper$$Awake"),
 ]
+
+# (place, original instruction, new instruction). SEGA's "Use of Data" page asks about a service that is gone, so Multiplayer opens without it:
+# LegalPlugin.RunLegalFlowCoroutine goes straight to "access granted". tools/apple_hooks.py has the same edit.
+CODE_EDITS = [(0xDCC7B0, 0xD0008555, 0x14000031)]
 
 # Wrapped il2cpp_* exports forwarded through .ccr_got -> libccr_android_rt.so
 WRAPPED_IL2CPP = [
@@ -575,6 +583,12 @@ def relink(src: Path, out: Path, report_path: Path | None = None) -> dict:
         if got_insn != expected_insn:
             raise ValueError(f"Unexpected instruction at {hex(va)}: {hex(got_insn)} != {hex(expected_insn)}")
 
+    for va, expected_insn, new_insn in CODE_EDITS:
+        got_insn = struct.unpack_from("<I", mem, va)[0]
+        if got_insn != expected_insn:
+            raise ValueError(f"Unexpected instruction at {hex(va)}: {hex(got_insn)} != {hex(expected_insn)}")
+        struct.pack_into("<I", mem, va, new_insn)
+
     # Collect all plugin + direct-objc + game patch sites
     plugin_addrs = collect_plugin_targets(im, mem)
     assert len(plugin_addrs) == 61, f"Expected 61 plugin targets, got {len(plugin_addrs)}"
@@ -629,7 +643,7 @@ def relink(src: Path, out: Path, report_path: Path | None = None) -> dict:
     # Plan virtual addresses for PT_LOAD #2 (.ccr_text), #3 (RO), #4 (RW)
     # ------------------------------------------------------------------
     ccr_text_va = align(DATA_MEM_END, PAGE_ALIGN)  # 0x2270000
-    # Size estimate for .ccr_text: init(44) + wrapped(5*12=60) + ops(4*12=48) + plugins(81*12=972)
+    # Size estimate for .ccr_text: init(44) + wrapped(5*12=60) + ops(4*12=48) + plugins(82*12=984)
     ccr_text_size = align(44 + len(WRAPPED_IL2CPP) * 12 + len(OP_PATCHES) * 12 + len(plugin_entries) * 12 + 64, 0x100)
     ccr_ro_va = align(ccr_text_va + ccr_text_size, PAGE_ALIGN)
 

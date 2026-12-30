@@ -133,6 +133,10 @@ HOOKS = [
     (0x2db22f, 0xe8, 0x2db5b0, b'ccr_lobby_show'),
     (0x2df861, 0xe9, 0x781590, b'ccr_lobby_share'),
 ]
+# SEGA's "Use of Data" page asks about a service that is gone, so Multiplayer opens without it:
+# LegalPlugin.RunLegalFlowCoroutine jumps to "access granted" (0x334bbf).
+if mem[0x334be5:0x334be7] != b'\x4c\x8d': raise ValueError("Unrecognized code in LegalPlugin.RunLegalFlowCoroutine")
+mem[0x334be5:0x334be7] = b'\xeb\xd8'
 hook_thunks = []
 hook_sym_index = {}
 unique_hook_syms = []

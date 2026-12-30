@@ -14,6 +14,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+import apple_hooks
 import macho_patch
 
 MAC_BIN_REL = Path("Contents/MacOS/Chu Chu Rocket Universe")
@@ -90,10 +91,13 @@ def patch_macos(
     meta_info = macho_patch.patch_metadata_gatekeeper(staged / MAC_META_REL, lan_host)
     macho_patch.enable_lan_ats(staged / MAC_PLIST_REL)
     dylib_info = None
+    hooks = None
+    ga_sha = _sha256(src_app / MAC_GA_REL)
     dylib_bundled = False
     dylib_source = None
     if inject_dylib:
         dylib_info = macho_patch.inject_load_dylib(staged / MAC_BIN_REL, MAC_DYLIB_INSTALL, strip_codesig=True)
+        hooks = apple_hooks.install(staged / MAC_GA_REL, apple_hooks.MAC, ga_sha)
         if dylib_path is None:
             default_ci = ROOT / "work/ci/libReUnitedMac.dylib"
             if default_ci.is_file():
@@ -127,12 +131,13 @@ def patch_macos(
     report = {
         "source": str(source.resolve()),
         "staged_app": str(staged.resolve()),
-        "game_assembly_sha256": _sha256(src_app / MAC_GA_REL),
+        "game_assembly_sha256": ga_sha,
         "lan_host": lan_host,
         "metadata_patch": meta_info,
         "ats_enabled": True,
         "dylib_install_name": MAC_DYLIB_INSTALL if inject_dylib else None,
         "dylib_patch": dylib_info,
+        "hooks": hooks,
         "dylib_bundled": dylib_bundled,
         "dylib_source": dylib_source,
         "dylib_compiled_and_signed": built_dylib,

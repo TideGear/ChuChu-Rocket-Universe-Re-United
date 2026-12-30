@@ -21,6 +21,10 @@ xcrun --sdk iphoneos clang++ -arch arm64 -miphoneos-version-min=13.0 \
   -std=c++20 -O2 -dynamiclib -DCCR_STANDALONE_MP \
   -install_name "@rpath/ReUnitediOS.framework/ReUnitediOS" \
   "${SCRIPT_DIR}/reunited_ios.cpp" \
+  "${SCRIPT_DIR}/../apple/rt_apple.cpp" \
+  "${SCRIPT_DIR}/../android_rt/rt_profile.cpp" \
+  "${SCRIPT_DIR}/../android_rt/rt_mp_ui.cpp" \
+  "${SCRIPT_DIR}/../android_rt/rt_ach_ui.cpp" \
   "${SCRIPT_DIR}/../multiplayer.cpp" \
   -o "${FW_DIR}/ReUnitediOS"
 

@@ -217,3 +217,33 @@ def enable_lan_ats(plist_path: Path) -> None:
         info["NSAppTransportSecurity"] = ats
     ats["NSAllowsArbitraryLoads"] = True
     plist_path.write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_XML))
+
+
+# iOS 1.3.0 messages that are not true in our builds: saves stay on the device, so nothing reaches iCloud.
+UNTRUE_TEXTS = (b"BODY_SAVEGAME_ICLOUD_TIP",)
+
+
+def blank_untrue_texts(path: Path) -> int:
+    """Replace those messages in one "Language Strings/*.bytes" file with spaces. Every length in the file stays the same."""
+    buf = bytearray(path.read_bytes())
+    done = 0
+    for key in UNTRUE_TEXTS:
+        at = buf.find(b"\x01" + bytes([len(key) + 1]) + key + b"\x02")    # stored lengths are one too large
+        if at < 0:
+            continue
+        at += len(key) + 3
+        size = shift = 0
+        while True:
+            b = buf[at]
+            at += 1
+            size |= (b & 0x7F) << shift
+            shift += 7
+            if b < 0x80:
+                break
+        size -= 1
+        bytes(buf[at : at + size]).decode("utf-8")
+        buf[at : at + size] = b" " * size
+        done += 1
+    if done:
+        path.write_bytes(buf)
+    return done

@@ -57,7 +57,7 @@ static JNIEnv* acquire_env(bool* did_attach) {
   return nullptr;
 }
 
-bool rt_android_clipboard_get(char* out, size_t out_sz) {
+bool rt_host_clipboard_get(char* out, size_t out_sz) {
   if (!out || out_sz == 0) return false;
   out[0] = '\0';
   bool attached = false;
@@ -86,7 +86,7 @@ bool rt_android_clipboard_get(char* out, size_t out_sz) {
   return ok;
 }
 
-bool rt_android_clipboard_set(const char* text, const char* toast) {
+bool rt_host_clipboard_set(const char* text, const char* toast) {
   bool attached = false;
   JNIEnv* env = acquire_env(&attached);
   if (!env) return false;
@@ -107,7 +107,7 @@ bool rt_android_clipboard_set(const char* text, const char* toast) {
   return ok == JNI_TRUE;
 }
 
-void rt_android_toast(const char* msg) {
+void rt_host_toast(const char* msg) {
   if (!msg || !*msg) return;
   bool attached = false;
   JNIEnv* env = acquire_env(&attached);
@@ -122,7 +122,7 @@ void rt_android_toast(const char* msg) {
   if (attached) g_jvm->DetachCurrentThread();
 }
 
-void rt_android_share_text(const char* text, const char* toast) {
+void rt_host_share_text(const char* text, const char* toast) {
   bool attached = false;
   JNIEnv* env = acquire_env(&attached);
   if (!env) return;
@@ -138,7 +138,7 @@ void rt_android_share_text(const char* text, const char* toast) {
   if (attached) g_jvm->DetachCurrentThread();
 }
 
-void rt_android_prompt_invite(const char* current_text) {
+void rt_host_prompt_invite(const char* current_text) {
   bool attached = false;
   JNIEnv* env = acquire_env(&attached);
   if (!env) return;
@@ -163,7 +163,7 @@ Java_com_unity3d_player_UnityPlayerActivity_nativeSubmitOnlineInvite(
   }
 }
 
-void rt_android_prompt_server(const char* current_server) {
+void rt_host_prompt_server(const char* current_server) {
   bool attached = false;
   JNIEnv* env = acquire_env(&attached);
   if (!env) return;
@@ -191,7 +191,7 @@ Java_com_unity3d_player_UnityPlayerActivity_nativeSetDedicatedServer(
   }
 }
 
-void rt_android_prompt_name(const char* current_name) {
+void rt_host_prompt_name(const char* current_name) {
   bool attached = false;
   JNIEnv* env = acquire_env(&attached);
   if (!env) return;
@@ -221,7 +221,7 @@ Java_com_unity3d_player_UnityPlayerActivity_nativeSetPlayerName(
 
 extern "C" __attribute__((visibility("default"))) JNIEXPORT void JNICALL
 Java_com_unity3d_player_UnityPlayerActivity_nativeInitReUnited(
-    JNIEnv* env, jclass cls, jstring defs_path, jstring save_dir, jstring streaming_dir) {
+    JNIEnv* env, jclass cls, jstring defs_path, jstring save_dir, jstring streaming_dir, jstring game_dir) {
   if (!g_jvm) env->GetJavaVM(&g_jvm);
   if (!g_act_cls && cls) g_act_cls = static_cast<jclass>(env->NewGlobalRef(cls));
   if (save_dir) {
@@ -237,6 +237,11 @@ Java_com_unity3d_player_UnityPlayerActivity_nativeInitReUnited(
     if (sautf && *sautf) rt_set_streaming_assets_dir(sautf);
     if (sautf) env->ReleaseStringUTFChars(streaming_dir, sautf);
   }
+  if (game_dir) {
+    const char* gutf = env->GetStringUTFChars(game_dir, nullptr);
+    if (gutf && *gutf) rt_set_game_save_dir(gutf);
+    if (gutf) env->ReleaseStringUTFChars(game_dir, gutf);
+  }
   if (!defs_path) return;
   const char* utf = env->GetStringUTFChars(defs_path, nullptr);
   if (utf && *utf) {
@@ -244,6 +249,39 @@ Java_com_unity3d_player_UnityPlayerActivity_nativeInitReUnited(
     rt_log("net: embedded multiplayer server started on 127.0.0.1:%u", (unsigned)port);
   }
   if (utf) env->ReleaseStringUTFChars(defs_path, utf);
+}
+
+static bool call_activity(const char* name) {
+  bool attached = false;
+  JNIEnv* env = acquire_env(&attached);
+  if (!env) return false;
+  jmethodID mid = env->GetStaticMethodID(g_act_cls, name, "()V");
+  if (mid) env->CallStaticVoidMethod(g_act_cls, mid);
+  bool ok = mid && !env->ExceptionCheck();
+  if (env->ExceptionCheck()) env->ExceptionClear();
+  if (attached) g_jvm->DetachCurrentThread();
+  return ok;
+}
+bool rt_intro_play() { return call_activity("playIntro"); }
+void rt_intro_stop() { call_activity("stopIntro"); }
+
+extern "C" __attribute__((visibility("default"))) JNIEXPORT void JNICALL
+Java_com_unity3d_player_UnityPlayerActivity_nativeIntroFinished(JNIEnv*, jclass) {
+  rt_intro_finished();
+}
+
+extern "C" __attribute__((visibility("default"))) JNIEXPORT void JNICALL
+Java_com_unity3d_player_UnityPlayerActivity_nativeSetPadY(JNIEnv*, jclass, jfloat y) {
+  rt_set_pad_y(y);
+}
+
+extern "C" __attribute__((visibility("default"))) JNIEXPORT void JNICALL
+Java_com_unity3d_player_UnityPlayerActivity_nativeSetLocale(JNIEnv* env, jclass, jstring lang, jstring country) {
+  const char* l = lang ? env->GetStringUTFChars(lang, nullptr) : nullptr;
+  const char* c = country ? env->GetStringUTFChars(country, nullptr) : nullptr;
+  rt_set_locale(l, c);
+  if (l) env->ReleaseStringUTFChars(lang, l);
+  if (c) env->ReleaseStringUTFChars(country, c);
 }
 
 const CcrSym g_net_syms[] = {

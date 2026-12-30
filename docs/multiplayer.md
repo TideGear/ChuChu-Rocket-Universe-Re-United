@@ -44,7 +44,7 @@ Tap **SET NAME** (or **NAME: ...**) under the Customize card on the Multiplayer 
 
 As an alternative for headless/scripted setups, you can still:
 
-- Create a text file named `player_name.txt` in your save directory (`%USERPROFILE%\AppData\LocalLow\SEGA\ChuChu Rocket! Universe\` on Windows, or app `files/` on Android) containing the name, or
+- Create a text file named `player_name.txt` in your save directory (`%USERPROFILE%\AppData\LocalLow\SEGA\ChuChu Rocket! Universe\` on Windows, or the `CCRUR` folder on Android if you allowed it, otherwise the app's private `files/`) containing the name, or
 - Set the `CCR_PLAYER_NAME` environment variable before launching.
 
 - **Credit:** the offensive-word list is based on the [List of Dirty, Naughty, Obscene, and Otherwise Bad Words](https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words), used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
@@ -59,7 +59,7 @@ As an alternative for headless/scripted setups, you can still:
 
 ## How it works
 
-`src/multiplayer.cpp` is the lobby server and runs on one thread inside the game. The game's own network code talks to it on a loopback port. Joining a friend's lobby connects your copy to theirs and passes the traffic through. `src/multiplayer_ui.cpp` adds the switch, Share and Paste from copies of the game's own buttons. The host's copy combines everyone's commands into frame updates and schedules bonuses with the owner's rules. Each copy runs the simulation.
+`src/multiplayer.cpp` is the lobby server and runs on one thread inside the game. The game's own network code talks to it on a loopback port. Joining a friend's lobby connects your copy to theirs and passes the traffic through. `src/multiplayer_ui.cpp` adds the switch, Share and Paste from copies of the game's own buttons on Windows; `src/android_rt/rt_mp_ui.cpp` does so on Android, iPhone, iPad and Mac. The host's copy combines everyone's commands into frame updates and schedules bonuses with the owner's rules. Each copy runs the simulation.
 
 `tests/test_multiplayer.py` runs this network layer without the game, on loopback, against a simulated router. The Python server (`tools/lan_server.py`) remains for the cut-level previews. Setting `CCR_LAN` to an address makes the game use such a server and hides the additions.
 
@@ -72,7 +72,7 @@ As an alternative for headless/scripted setups, you can still:
   - Instant live switching between Local (LAN/P2P), Dedicated Server, unreachable-server recovery, and **Clear Server** without restarting or leaving Multiplayer.
 - **Single-device & host tests:** Simulated-router UPnP/NAT-PMP, manual dashless 28-char invites, invalid invite rejection, custom player name filtering, 37 offline achievements, keyboard/mouse/gamepad navigation, and EN/JA/RU layouts.
 
-**Not tested:** real Apple hardware (macOS / iOS builds compile cleanly in CI and pass host patcher checks), four simultaneous human players.
+**Not tested:** real Apple hardware (macOS / iOS builds compile cleanly in CI and pass host patcher checks; their in-game menus and achievements have never been run), four simultaneous human players.
 
 ## Original service investigation
 

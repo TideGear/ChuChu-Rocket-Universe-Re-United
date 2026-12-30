@@ -1,4 +1,4 @@
-"""Check every achievement id the game can report against the catalog in src/achievements.cpp.
+"""Check every achievement id the game can report against the catalog in src/achievement_catalog.h.
 
 The ids come from the constellation maps in the player's own metagame bundle. An id missing from the
 catalog would never unlock.
@@ -9,7 +9,7 @@ import UnityPy
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 names = {int(v): k for k, v in re.findall(r"const Strings (ACHIEVEMENT_\w+) = (-?\d+);",
                                           (ROOT / "work/dump/dump.cs").read_text("utf-8", "replace"))}
-rows = re.findall(r'\{"(\w+)", "([^"]+)", (-?\d+), (-?\d+),', (ROOT / "src/achievements.cpp").read_text("utf-8"))
+rows = re.findall(r'\{"(\w+)", "([^"]+)", (-?\d+), (-?\d+),', (ROOT / "src/achievement_catalog.h").read_text("utf-8"))
 bundle, = (ROOT / "work/game/ChuChu Rocket Universe_Data/StreamingAssets/AssetBundles/osx/metagame").glob("metagamedata-*")
 
 reported = set()
@@ -30,7 +30,7 @@ for key, raw_id, title, desc in rows:
     assert raw_id.endswith(key), raw_id
     assert names[int(title)] == "ACHIEVEMENT_TITLE_" + key and names[int(desc)] == "ACHIEVEMENT_DESC_" + key, key
 # Every constellation has a medal symbol, and the game has that picture.
-symbols = dict(re.findall(r'\{"(\w+)", "(constellation_\w+)"\}', (ROOT / "src/achievements.cpp").read_text("utf-8")))
+symbols = dict(re.findall(r'\{"(\w+)", "(constellation_\w+)"\}', (ROOT / "src/achievement_catalog.h").read_text("utf-8")))
 assert {key.split("_", 2)[2] for key, *_ in rows if key.startswith("CONSTELLATION")} == set(symbols) and len(symbols) == 18
 sprites, = (ROOT / "work/game/ChuChu Rocket Universe_Data/StreamingAssets/AssetBundles/osx/common").glob("sprites-*")
 have = {path.rsplit("/", 1)[-1] for path in UnityPy.load(str(sprites)).container}

@@ -220,10 +220,38 @@ def test_ci_workflow():
     try:
         import yaml
         doc = yaml.safe_load(text)
-        assert set(doc["jobs"].keys()) == {"apple", "android", "windows", "linux-checks"}
+        assert set(doc["jobs"].keys()) == {"apple", "android", "windows", "linux-checks", "android-builder"}
     except ImportError:
         pass
     print(".github/workflows/ci.yml structure & safety OK")
+
+
+def test_package_is_complete():
+    """Every project file that a packaged source includes must be packaged too."""
+    import re
+    from launcher import BUILD_FILES
+    for name in BUILD_FILES:
+        if not name.startswith("src/"):
+            continue
+        for inc in re.findall(r'^#include "([^"]+)"', (ROOT / name).read_text(encoding="utf-8"), re.M):
+            path = "src/" + inc
+            if inc.startswith(("android_rt/", "../gen/")) or not (ROOT / path).is_file():
+                continue    # not used on Windows, or generated during the build
+            assert path in BUILD_FILES, f"{name} includes {path}, which tools/launcher.py does not package"
+    print("Windows package includes every header OK")
+
+
+def test_apple_sources():
+    """The three places that compile the Apple libraries must agree."""
+    import re
+    ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    for script, main_src in (("src/macos/build_macos.sh", "src/macos/reunited_mac.cpp"), ("src/ios/build_ios.sh", "src/ios/reunited_ios.cpp")):
+        local = {"src/" + p for p in re.findall(r'"\$\{SCRIPT_DIR\}/\.\./(\S+\.cpp)"', (ROOT / script).read_text(encoding="utf-8"))}
+        step = ci[ci.index(main_src):]
+        step = set(re.findall(r"src/\S+\.cpp", step[: step.index(" -o ")])) - {main_src}
+        assert local == step and local, f"{script} and ci.yml compile different files: {local ^ step}"
+        assert all((ROOT / p).is_file() for p in local)
+    print("Apple source lists agree OK")
 
 
 def main():
@@ -231,6 +259,8 @@ def main():
     test_patch_macos_with_ci_dylib()
     test_patch_ios_with_ci_framework_and_ipa()
     test_ci_workflow()
+    test_package_is_complete()
+    test_apple_sources()
     print("ZERO-GAME-FILE CI HOST TESTS PASSED")
 
 

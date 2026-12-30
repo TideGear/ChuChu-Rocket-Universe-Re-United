@@ -24,8 +24,10 @@ RT_SOURCES = [
     ROOT / "src/android_rt/rt_cxx.cpp",
     ROOT / "src/android_rt/rt_darwin.cpp",
     ROOT / "src/android_rt/rt_plugins.cpp",
+    ROOT / "src/android_rt/rt_profile.cpp",
     ROOT / "src/android_rt/rt_net.cpp",
     ROOT / "src/android_rt/rt_mp_ui.cpp",
+    ROOT / "src/android_rt/rt_ach_ui.cpp",
     ROOT / "src/multiplayer.cpp",
 ]
 
@@ -100,6 +102,7 @@ def build_runtime(clang: Path, out_so: Path) -> None:
             "-Wl,-z,max-page-size=16384",
             "-Wl,-soname,libccr_android_rt.so",
             "-Wl,--export-dynamic",
+            "-Wl,--no-undefined",
             "-static-libstdc++",
             *map(str, RT_SOURCES),
             "-llog", "-landroid", "-ldl", "-lm", "-lc",
@@ -158,6 +161,8 @@ def build_apk(
         convert_ios_android.convert_all(ios_data, assets_dir, android_builtin, conv_report, lan_host=lan_host)
     else:
         print(f"   Reusing converted assets at {assets_dir} (pass --force-assets to rebuild)")
+        for text in (assets_dir / "Language Strings").glob("*.bytes"):    # older conversions kept the iCloud message
+            convert_ios_android.macho_patch.blank_untrue_texts(text)
 
     print("== 6/6 Package, zipalign (16 KB), and sign APK")
     stage = out_dir / "apk_stage"

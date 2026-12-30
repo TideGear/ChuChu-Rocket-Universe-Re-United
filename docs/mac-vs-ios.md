@@ -25,7 +25,7 @@ File names, asset names, sizes, some raw asset data, and the text and code names
 | Video clips | none found | 9 in `sharedassets0.assets` |
 
 - **Save slots (iOS only).** Code names and menu objects for New, Continue, Load, Select and Delete Save, plus `SaveManager` and cloud sync per save. Seen in names only.
-- **Video (iOS only).** Nine clips of 184 frames, named by aspect ratio and size (1440 to 5120 wide). Probably one splash or logo clip; not watched.
+- **Startup logo video (iOS only).** Nine clips of 184 frames, named by aspect ratio and size (1440 to 5120 wide). The animated Apple Arcade logo, shown at startup. The Mac version shows the logo as a still image instead.
 - **Textures.** 201 of the 526 shared names have the same size and format. iOS mostly uses PVRTC and similar mobile formats. The level screenshots sampled are 512x512 on Mac and 256x256 on iOS.
 - **Audio.** 164 of 181 clips have the same length to 0.1 s. The six others looked at differ by 0.1 s; the remaining 11 were not looked at.
 - **Networking code.** Many `NetworkLobbyManager` / `OnLobby...` names exist only on Mac. They look like Unity's old networking library, not a removed game feature; not confirmed.

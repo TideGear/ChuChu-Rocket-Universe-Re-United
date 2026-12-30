@@ -12,6 +12,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+import apple_hooks
 import macho_patch
 
 IOS_FRAMEWORK_SHA256 = "a9ad903fffd248e17c7e4c9648b89a95425f9b4bd7bd83624a8d7eca88d3665f"
@@ -110,12 +111,16 @@ def patch_ios(
     if meta_info["version"] != 27:
         raise ValueError(f"Expected IL2CPP metadata v27 in iOS 1.3.0, got v{meta_info['version']}")
     macho_patch.enable_lan_ats(staged_app / IOS_PLIST_REL)
+    for text in (staged_app / "Data/Raw/Language Strings").glob("*.bytes"):
+        macho_patch.blank_untrue_texts(text)
 
     fw_patch = None
+    hooks = None
     framework_bundled = False
     framework_source = None
     if inject_dylib:
         fw_patch = macho_patch.inject_load_dylib(staged_app / IOS_UF_REL, IOS_FW_INSTALL, strip_codesig=True)
+        hooks = apple_hooks.install(staged_app / IOS_UF_REL, apple_hooks.IOS, fw_sha)
         fw_bundle = staged_app / "Frameworks/ReUnitediOS.framework"
         fw_bundle.mkdir(parents=True, exist_ok=True)
         if framework_path is None:
@@ -160,6 +165,7 @@ def patch_ios(
         "ats_enabled": True,
         "framework_install_name": IOS_FW_INSTALL if inject_dylib else None,
         "framework_patch": fw_patch,
+        "hooks": hooks,
         "framework_bundled": framework_bundled,
         "framework_source": framework_source,
         "packed_ipa": packed_ipa_path,

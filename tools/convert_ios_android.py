@@ -253,6 +253,8 @@ def convert_all(
         else:
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(p, dst)
+            if rel_parts[:2] == ("Raw", "Language Strings"):
+                macho_patch.blank_untrue_texts(dst)
             copied += 1
 
     if not replaced_builtin and android_builtin.is_file():

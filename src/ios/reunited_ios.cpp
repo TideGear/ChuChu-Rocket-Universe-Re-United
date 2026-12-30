@@ -1,6 +1,7 @@
 // Native iOS (ARM64) companion framework for ChuChu Rocket! Universe Re-United.
 // Keeps native iOS 1.3.0 Metal rendering, Unity 2020.3.12f1 player, and iOS touch controls intact,
-// and starts the embedded Re-United LAN server on 127.0.0.1:27890 unless CCR_LAN overrides it.
+// starts the embedded Re-United LAN server on 127.0.0.1:27890 unless CCR_LAN overrides it, and adds the in-game
+// LAN / ONLINE, SERVER and SET NAME controls and the local achievements (../apple/rt_apple.cpp).
 #include <mach-o/dyld.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,6 +9,7 @@
 
 #include <string>
 
+#include "../apple/rt_apple.h"
 #include "../multiplayer.h"
 
 namespace {
@@ -25,6 +27,9 @@ std::string find_defs_path() {
 
 __attribute__((constructor)) void reunited_ios_init() {
   const char* lan = getenv("CCR_LAN");
+  std::string saves = apple_save_dir();
+  apple_install(saves, !lan || !*lan);
+  mp_set_save_dir(saves);
   if (!lan || !*lan) {
     std::string defs = find_defs_path();
     if (!defs.empty()) {

@@ -1,4 +1,4 @@
-// In-game LAN / ONLINE multiplayer UI for Android (ARM64 iOS 1.3.0 relink).
+// In-game LAN / ONLINE multiplayer UI for Android, iPhone/iPad (both iOS 1.3.0) and Mac (1.2.1). Windows has multiplayer_ui.cpp.
 // Clones existing GameLobby buttons/boxes so LAN uses the original 4-letter code
 // and ONLINE shows the real 32-char invite (host) or a dedicated Invite + PASTE box (guest).
 #include "rt_android.h"
@@ -12,6 +12,14 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+
+#if defined(__APPLE__) && defined(__x86_64__)
+#define CCR_TAP "Click"
+#define CCR_TAP_LOWER "click"
+#else
+#define CCR_TAP "Tap"
+#define CCR_TAP_LOWER "tap"
+#endif
 
 namespace {
 
@@ -430,7 +438,7 @@ void apply_invite_text(const std::string& raw, bool show_toast_on_err) {
   if (c.empty()) {
     g_guest_invite_shown = "Invalid invite\nTap to retry or PASTE";
     g_join_dirty = true;
-    if (show_toast_on_err) rt_android_toast("Could not read Online Invite. Check it and try again.");
+    if (show_toast_on_err) rt_host_toast("Could not read Online Invite. Check it and try again.");
     return;
   }
   std::string shown = raw;
@@ -451,7 +459,7 @@ void apply_invite_text(const std::string& raw, bool show_toast_on_err) {
 }
 
 void clicked_type_invite(Obj, void*) {
-  rt_android_prompt_invite(g_guest_invite_raw.c_str());
+  rt_host_prompt_invite(g_guest_invite_raw.c_str());
 }
 
 void tuck_sparkle(Obj btn_tr) {
@@ -475,16 +483,16 @@ void tuck_sparkle(Obj btn_tr) {
 }
 
 void clicked_server(Obj, void*) {
-  rt_android_prompt_server(mp_get_server().c_str());
+  rt_host_prompt_server(mp_get_server().c_str());
 }
 
 void clicked_name(Obj, void*) {
-  rt_android_prompt_name(mp_get_player_name().c_str());
+  rt_host_prompt_name(mp_get_player_name().c_str());
 }
 
 void clicked_paste(Obj, void*) {
   char buf[2048] = {};
-  rt_android_clipboard_get(buf, sizeof(buf));
+  rt_host_clipboard_get(buf, sizeof(buf));
   apply_invite_text(buf, true);
 }
 
@@ -492,14 +500,14 @@ void clicked_share(Obj, void*) {
   Obj page = g_lobby.get();
   std::string c = read_host_code(page);
   if (c.empty()) {
-    rt_android_toast("Room code not ready yet.");
+    rt_host_toast("Room code not ready yet.");
     return;
   }
   std::string srv = mp_get_server();
   if (!srv.empty()) {
     std::string msg = "Join my ChuChu Rocket! Universe game on " + srv + "! Room code: " + c;
     std::string toast = "Room code copied: " + c;
-    rt_android_share_text(msg.c_str(), toast.c_str());
+    rt_host_share_text(msg.c_str(), toast.c_str());
     return;
   }
   MpOnline s = mp_state();
@@ -509,11 +517,11 @@ void clicked_share(Obj, void*) {
     std::string toast = (s == MpOnline::Manual)
                             ? "Invite copied (forward TCP 27891 first)"
                             : "Online Invite copied!";
-    rt_android_share_text(msg.c_str(), toast.c_str());
+    rt_host_share_text(msg.c_str(), toast.c_str());
   } else {
     std::string msg = "Join my ChuChu Rocket! Universe LAN game! Room code: " + c;
     std::string toast = "LAN code copied: " + c;
-    rt_android_share_text(msg.c_str(), toast.c_str());
+    rt_host_share_text(msg.c_str(), toast.c_str());
   }
 }
 
@@ -562,7 +570,7 @@ void decorate(Obj page) {
       call(ob, "SetSiblingIndex", {&zero});
       make_single_readout_box(ob, true);
       if (Obj t = readout_text_in(ob)) {
-        setup_readout(t, "Tap to type invite\nor press PASTE", 18.0f, 30.0f);
+        setup_readout(t, CCR_TAP " to type invite\nor press PASTE", 18.0f, 30.0f);
       }
       if (Obj hb = button_in(ob)) on_click(hb, clicked_type_invite);
       show(go_of(ob), false);
@@ -774,19 +782,19 @@ void update_host_ui(Obj page, bool host) {
     if (Obj hp = g_host_pill.get()) draw_pill(hp, on);
     switch (s) {
       case MpOnline::Opening:
-        rt_android_toast("Going online: asking router to open TCP 27891...");
+        rt_host_toast("Going online: asking router to open TCP 27891...");
         break;
       case MpOnline::Ready:
-        rt_android_toast("You are online! Tap Share to send your invite.");
+        rt_host_toast("You are online! " CCR_TAP " Share to send your invite.");
         break;
       case MpOnline::Manual:
-        rt_android_toast("Forward TCP port 27891 on your router, then tap Share.");
+        rt_host_toast("Forward TCP port 27891 on your router, then " CCR_TAP_LOWER " Share.");
         break;
       case MpOnline::Blocked:
-        rt_android_toast("Friends can't reach you (CGNAT). Let a friend host.");
+        rt_host_toast("Friends can't reach you (CGNAT). Let a friend host.");
         break;
       case MpOnline::Failed:
-        rt_android_toast("Could not go online. Check your internet connection.");
+        rt_host_toast("Could not go online. Check your internet connection.");
         break;
       default:
         break;
@@ -867,7 +875,7 @@ void update_join_ui(bool in_lobby) {
     if (Obj ob = g_join_online_box.get()) {
       if (Obj t = readout_text_in(ob)) {
         setup_readout(t,
-                      g_guest_invite_shown.empty() ? "Tap to type invite\nor press PASTE"
+                      g_guest_invite_shown.empty() ? CCR_TAP " to type invite\nor press PASTE"
                                                    : g_guest_invite_shown,
                       18.0f, 28.0f);
       }
@@ -877,7 +885,7 @@ void update_join_ui(bool in_lobby) {
     if (has_srv) {
       setup_readout(ji, "Dedicated server: " + srv + " — enter a 4-letter code, Create a Game, or Quick Match.", 14.0f, 22.0f);
     } else if (g_join_online) {
-      setup_readout(ji, "Tap the box to type an Online Invite, or tap PASTE.", 16.0f, 24.0f);
+      setup_readout(ji, CCR_TAP " the box to type an Online Invite, or " CCR_TAP_LOWER " PASTE.", 16.0f, 24.0f);
     } else {
       setup_readout(ji, "Same Wi-Fi? Enter a 4-letter code (Quick Match is LAN-only without a Server).", 14.0f, 22.0f);
     }
@@ -910,7 +918,7 @@ void rt_mp_ui_tick() {
   in_tick = true;
 
   if (mp_take_host_left()) {
-    rt_android_toast("Host closed the lobby.");
+    rt_host_toast("Host closed the lobby.");
   }
 
   Obj page = g_lobby.get();
@@ -973,28 +981,28 @@ void rt_mp_ui_tick() {
     if (mp_set_player_name(pending_name)) {
       std::string n = mp_get_player_name();
       if (n.empty()) {
-        rt_android_toast("Name reset to default");
+        rt_host_toast("Name reset to default");
       } else {
-        rt_android_toast(("Name set to " + n).c_str());
+        rt_host_toast(("Name set to " + n).c_str());
       }
       g_name_dirty = true;
     } else {
-      rt_android_toast("Please choose a different name.");
+      rt_host_toast("Please choose a different name.");
     }
   }
   if (have_pending_srv) {
     if (mp_set_server(pending_srv)) {
       std::string s = mp_get_server();
       if (s.empty()) {
-        rt_android_toast("Cleared server — using built-in LAN / Online P2P");
+        rt_host_toast("Cleared server — using built-in LAN / Online P2P");
       } else {
-        rt_android_toast(("Dedicated server: " + s).c_str());
+        rt_host_toast(("Dedicated server: " + s).c_str());
       }
       g_join_online = false;
       g_join_dirty = true;
       g_server_dirty = true;
     } else {
-      rt_android_toast("Invalid server address. Use host or host:port.");
+      rt_host_toast("Invalid server address. Use host or host:port.");
     }
   }
   if (have_pending && !in_lobby) {

@@ -17,9 +17,13 @@ if [[ ! -d "${APP_PATH}/Contents/Frameworks" ]]; then
   exit 2
 fi
 
-clang++ -arch x86_64 -std=c++20 -O2 -dynamiclib -DCCR_STANDALONE_MP \
+clang++ -arch x86_64 -mmacosx-version-min=10.15 -std=c++20 -O2 -dynamiclib -DCCR_STANDALONE_MP \
   -install_name "@executable_path/../Frameworks/libReUnitedMac.dylib" \
   "${SCRIPT_DIR}/reunited_mac.cpp" \
+  "${SCRIPT_DIR}/../apple/rt_apple.cpp" \
+  "${SCRIPT_DIR}/../android_rt/rt_profile.cpp" \
+  "${SCRIPT_DIR}/../android_rt/rt_mp_ui.cpp" \
+  "${SCRIPT_DIR}/../android_rt/rt_ach_ui.cpp" \
   "${SCRIPT_DIR}/../multiplayer.cpp" \
   -o "${OUT_DYLIB}"
 

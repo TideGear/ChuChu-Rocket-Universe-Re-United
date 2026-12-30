@@ -1,6 +1,18 @@
 // Building blocks for adding to the game's own Unity UI from its sprites, fonts and text styles, all looked up in the running game.
 #pragma once
+#if defined(__ANDROID__) || defined(__APPLE__)
+#define CCR_HOSTED 1                                       // the game's own code runs directly; android_rt/rt_android.h describes the host
+#include "android_rt/rt_android.h"
+#include <string.h>
+#define SV
+typedef uint8_t u8; typedef uint32_t u32; typedef uint64_t u64;
+inline void* img_export(const char* name) { return rt_img_export(name); }
+#else
 #include "rt.h"
+#endif
+#ifdef __aarch64__
+#define CCR_GAME_130 1                                     // iOS 1.3.0 (iPhone, iPad, Android). Otherwise Mac 1.2.1 (Mac, Windows)
+#endif
 #include "achievements.h"
 #include <initializer_list>
 #include <map>
@@ -60,6 +72,13 @@ Obj scall(const char* ns, const char* cls, const char* name, std::initializer_li
 }
 template <class T> T unbox(Obj o, T def = {}) { return o ? *(T*)(o + 0x10) : def; }
 Obj str(const std::string& s) { static auto f = api<SV Obj (*)(const char*)>("_il2cpp_string_new"); return f(s.c_str()); }
+#ifdef CCR_HOSTED
+std::string utf8(Obj s) { if (!s) return ""; std::string b((size_t)*(int*)(s + 0x10) * 3 + 1, 0); rt_il2cpp_string_to_utf8(s, b.data(), b.size()); b.resize(strlen(b.c_str())); return b; }
+template <class F> F game(u32 a) { return reinterpret_cast<F>(g_img_base + a); }
+#else
+std::string utf8(Obj s) { return s ? rt_utf8(std::wstring((wchar_t*)(s + 0x14), *(int*)(s + 0x10)).c_str()) : ""; }
+template <class F> F game(u32 a) { return reinterpret_cast<F>(g_img + g_hdr->machHeader + a); }
+#endif
 // The collector does not see this file's statics, so objects kept between frames are held through handles.
 struct Held {
   u32 h = 0;
@@ -71,7 +90,7 @@ struct Held {
 };
 
 // ---------------------------------------------------------------- finding what the game has loaded
-std::string name_of(Obj o) { Obj s = alive(o) ? call(o, "get_name") : nullptr; return s ? rt_utf8(std::wstring((wchar_t*)(s + 0x14), *(int*)(s + 0x10)).c_str()) : ""; }
+std::string name_of(Obj o) { Obj s = alive(o) ? call(o, "get_name") : nullptr; return utf8(s); }
 template <class F> void each_loaded(const char* ns, const char* cls, F f) {
   Obj t = type_of(ns, cls); Obj a = t ? scall("UnityEngine", "Resources", "FindObjectsOfTypeAll", {t}) : nullptr;
   for (u64 i = 0, n = a ? *(u64*)(a + 0x18) : 0; i < n; i++) if (Obj o = ((Obj*)(a + 0x20))[i]; alive(o) && f(o)) return;
@@ -84,7 +103,7 @@ Obj sprite(const char* name) {
     if (name_of(b).find("sprites") == std::string::npos) return false;
     Obj names = call(b, "GetAllAssetNames");
     for (u64 i = 0, n = names ? *(u64*)(names + 0x18) : 0; i < n && !r; i++) {
-      Obj s = ((Obj*)(names + 0x20))[i]; std::string p = rt_utf8(std::wstring((wchar_t*)(s + 0x14), *(int*)(s + 0x10)).c_str());
+      Obj s = ((Obj*)(names + 0x20))[i]; std::string p = utf8(s);
       if (p.size() > file.size() && p.ends_with(file)) r = call(b, "LoadAsset(System.String,System.Type)", {s, type_of("UnityEngine", "Sprite")});
     }
     return r != nullptr;
@@ -132,7 +151,6 @@ Obj text(Obj p, Rt r, const Style& s, float size, float least, Align al, bool wr
   show(go, true); return t;
 }
 Style style_of(Obj text) { Obj c = call(text, "get_color"); return {call(text, "get_font"), call(text, "get_fontSharedMaterial"), unbox<Col>(c, {1, 1, 1, 1})}; }
-template <class F> F game(u32 a) { return reinterpret_cast<F>(g_img + g_hdr->machHeader + a); }
 } // namespace
 
 // A panel that slides in at the top right. Heading, right and body may be a string id or fixed text. Main thread or any other.

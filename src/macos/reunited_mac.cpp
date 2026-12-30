@@ -1,6 +1,7 @@
 // Native macOS (x86_64) companion dylib for ChuChu Rocket! Universe Re-United.
 // Redirects regional AWS latency probes to loopback and supports CCR_LAN runtime
-// override of the IL2CPP v24 global-metadata.dat gatekeeper literal via DYLD_INTERPOSE.
+// override of the IL2CPP v24 global-metadata.dat gatekeeper literal via DYLD_INTERPOSE. Adds the in-game LAN / ONLINE,
+// SERVER and SET NAME controls and the local achievements (../apple/rt_apple.cpp).
 #include <mach-o/dyld.h>
 #include <netdb.h>
 #include <stdint.h>
@@ -12,6 +13,7 @@
 #include <string>
 #include <string_view>
 
+#include "../apple/rt_apple.h"
 #include "../multiplayer.h"
 
 #define DYLD_INTERPOSE(_replacement, _replacee)                                           \
@@ -129,6 +131,9 @@ std::string find_defs_path() {
 
 __attribute__((constructor)) void reunited_mac_init() {
   std::string lan = resolve_lan_url();
+  std::string saves = apple_save_dir();
+  apple_install(saves, lan.empty());
+  mp_set_save_dir(saves);
   if (lan.empty()) {
     std::string defs = find_defs_path();
     if (!defs.empty()) {
