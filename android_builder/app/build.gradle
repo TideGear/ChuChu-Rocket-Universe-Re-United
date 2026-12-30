@@ -28,7 +28,16 @@ android {
     }
 
     signingConfigs {
-        // Public debug keystore for local & CI builder APK builds (same approach as Re-Nyastered).
+        // The permanent key, from GitHub's secrets in CI. Without it (local builds, pull requests) the debug key is used.
+        if (System.getenv("CCR_KEYSTORE")) {
+            permanent {
+                storeFile file(System.getenv("CCR_KEYSTORE"))
+                storeType "PKCS12"
+                storePassword System.getenv("CCR_KEYSTORE_PASSWORD")
+                keyAlias "reunited-builder"
+                keyPassword System.getenv("CCR_KEYSTORE_PASSWORD")
+            }
+        }
         debug {
             if (file("debug.keystore").isFile()) {
                 storeFile file("debug.keystore")
@@ -45,7 +54,7 @@ android {
         }
         release {
             minifyEnabled false
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.findByName("permanent") ?: signingConfigs.debug
         }
     }
 

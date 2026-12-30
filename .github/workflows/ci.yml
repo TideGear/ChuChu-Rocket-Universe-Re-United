@@ -221,11 +221,27 @@ jobs:
           python3 tools/stage_android_builder.py
 
       - name: Build ReUnited-Android-Builder.apk (release)
+        env:
+          KEYSTORE_B64: ${{ github.event_name != 'pull_request' && secrets.CCR_BUILDER_KEYSTORE_B64 || '' }}
+          CCR_KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.CCR_BUILDER_KEYSTORE_PASSWORD || '' }}
         run: |
-          gradle -p android_builder assembleRelease --console=plain
+          if [ -n "$KEYSTORE_B64" ]; then
+            export CCR_KEYSTORE="$RUNNER_TEMP/builder.p12"
+            trap 'rm -f "$CCR_KEYSTORE"' EXIT
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$CCR_KEYSTORE"
+          fi
+          unset KEYSTORE_B64
+          gradle -p android_builder assembleRelease --no-daemon --console=plain
           mkdir -p dist
           cp android_builder/app/build/outputs/apk/release/app-release.apk dist/ReUnited-Android-Builder.apk
           ls -lh dist/ReUnited-Android-Builder.apk
+
+      # Android only installs a new version over an old one if both have the same signature.
+      - name: Verify the builder APK has the permanent signature
+        if: github.event_name != 'pull_request' && github.repository == 'TideGear/ChuChu-Rocket-Universe-Re-United'
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs dist/ReUnited-Android-Builder.apk | tee certs.txt
+          grep -q "SHA-256 digest: bcaf49557b81a6131ad8b7e9ce3188f5bf6e0200d6393540d815742b497708bc" certs.txt
 
       - name: Verify zero game files in builder APK
         run: python3 tools/stage_android_builder.py --audit dist/ReUnited-Android-Builder.apk
