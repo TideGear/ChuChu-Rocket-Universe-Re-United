@@ -3,7 +3,7 @@ plugins {
     id("com.chaquo.python")
 }
 
-def ccrVersion = (System.getenv("CCR_VERSION") ?: "").replaceFirst("^v", "")
+def ccrVersion = (System.getenv("CCR_VERSION") ?: "2026.12.29.1").replaceFirst("^v", "")
 def ccrDate = ccrVersion ==~ /\d{4}\.\d{1,2}\.\d{1,2}(\.[1-9])?/ ? ccrVersion.split("\\.").collect { it as int } : null
 
 android {
@@ -15,7 +15,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = ccrDate ? ((ccrDate[0] * 100 + ccrDate[1]) * 100 + ccrDate[2]) * 10 + (ccrDate.size() > 3 ? ccrDate[3] : 0) : 1
-        versionName = ccrDate ? ccrVersion : "2026.12.29"
+        versionName = ccrDate ? ccrVersion : "2026.12.29.1"
         ndk {
             abiFilters "arm64-v8a"
         }

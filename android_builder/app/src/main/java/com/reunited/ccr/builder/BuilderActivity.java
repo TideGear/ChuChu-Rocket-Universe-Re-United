@@ -78,7 +78,7 @@ public class BuilderActivity extends Activity {
     private volatile String stepText = "";
     private volatile double stepFrac = 0.0;
     private long startedAt = 0L;
-    private String buildDate = "2026.12.29";
+    private String buildDate = "2026.12.29.1";
     private File builtApk;
     private boolean pendingInstallAfterPermission = false;
 
@@ -88,7 +88,7 @@ public class BuilderActivity extends Activity {
             if (vn != null && !vn.isEmpty()) return vn;
         } catch (Throwable ignored) {
         }
-        return "2026.12.29";
+        return "2026.12.29.1";
     }
 
     @Override
@@ -586,7 +586,7 @@ public class BuilderActivity extends Activity {
                 }
                 return newest;
             }
-            return new File(outDir, "ChuChuRocketUniverse-ReUnited-v2026.12.29.apk");
+            return new File(outDir, "ChuChuRocketUniverse-ReUnited-v2026.12.29.1.apk");
         }
 
         @Override
