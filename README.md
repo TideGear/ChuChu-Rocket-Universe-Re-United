@@ -24,7 +24,7 @@ Re-United uses the original Mac controls, matching the in-game Controls page: le
 
 All 37 of the game's achievements work offline. A banner appears when you unlock one, and **Settings > Achievements** lists them all. They are stored in `achievements.json` beside your save, and progress already in your save is credited the next time you start the game.
 
-Choose **Multiplayer** in the game. Up to four players, each with their own installation, plus CPU opponents for empty seats. On the same network, friends type your four-letter code. For friends elsewhere, switch the lobby to **ONLINE**, press **Share**, and send them the copied invite; they can tap **PASTE** or tap the invite box to type it manually (dashes optional). To connect to a dedicated `ccr-universe-server`, tap **SERVER** (saved automatically; tap **Clear Server** anytime to switch live back to built-in LAN / Online P2P). Tap **SET NAME** under Customize to pick your display name in-game (with built-in profanity filtering).
+Choose **Multiplayer** in the game. Up to four players, each with their own installation, plus CPU opponents for empty seats. On the same network, friends type your four-letter code. For friends elsewhere, switch the lobby to **ONLINE**, press **Share**, and send them the copied invite; they can tap **PASTE** or tap the invite box to type it manually (dashes optional). To connect to a dedicated `ccr-universe-server`, tap **SERVER** (saved automatically; tap **Clear Server** anytime to switch live back to built-in LAN / Online P2P). Tap **SET NAME** beside Customize to pick your display name in-game (with built-in profanity filtering).
 
 ## Building a release
 
