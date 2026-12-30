@@ -14,6 +14,7 @@ import io
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -117,6 +118,33 @@ def _build_rt_so(sdk: Path, out_so: Path) -> None:
     subprocess.run(cmd, check=True)
 
 
+def _dex_classes(dex: bytes) -> set[str]:
+    """Names of the classes a dex file defines. Classes it only refers to are not included."""
+    def u32(at: int) -> int:
+        return struct.unpack_from("<I", dex, at)[0]
+
+    string_ids, type_ids, class_count, class_defs = u32(0x3C), u32(0x44), u32(0x60), u32(0x64)
+    names = set()
+    for i in range(class_count):
+        at = u32(string_ids + 4 * u32(type_ids + 4 * u32(class_defs + 32 * i)))
+        while dex[at] & 0x80:      # skip the length
+            at += 1
+        names.add(dex[at + 1:dex.index(0, at + 1)].decode("utf-8"))
+    return names
+
+
+def _check_game_dex(dex: bytes) -> None:
+    """The game crashes at launch if one of our classes is missing, and Unity's own must not be replaced by the stubs."""
+    def expected(folder: Path) -> set[str]:
+        return {f"L{p.relative_to(folder).with_suffix('').as_posix()};" for p in folder.rglob("*.java")}
+
+    have = _dex_classes(dex)
+    missing = expected(ROOT / "android_relink/src") - have
+    stubs = expected(BUILDER / "unity_stubs") & have
+    if missing or stubs:
+        raise RuntimeError(f"game_classes.dex: missing {sorted(missing)}, compile-only stubs {sorted(stubs)}")
+
+
 def _stage_dex_and_template(sdk: Path) -> None:
     bt = _latest_subdir(sdk / "build-tools")
     platform = _latest_subdir(sdk / "platforms", "android-")
@@ -129,29 +157,31 @@ def _stage_dex_and_template(sdk: Path) -> None:
     with tempfile.TemporaryDirectory() as td:
         td_path = Path(td)
         cls_dir = td_path / "classes"
+        stub_dir = td_path / "stubs"
         dex_dir = td_path / "dex"
         cls_dir.mkdir()
+        stub_dir.mkdir()
         dex_dir.mkdir()
 
         stub_srcs = sorted((BUILDER / "unity_stubs").rglob("*.java"))
         act_srcs = sorted((ROOT / "android_relink/src").rglob("*.java"))
         subprocess.run(
-            [javac, "--release", "11", "-classpath", str(android_jar), "-d", str(cls_dir),
-             *map(str, stub_srcs), *map(str, act_srcs)],
+            [javac, "--release", "11", "-classpath", str(android_jar), "-d", str(stub_dir), *map(str, stub_srcs)],
             check=True,
         )
-        # Package ONLY UnityPlayerActivity*.class (exclude compile-only Unity stubs!).
-        act_classes = sorted(
-            p for p in cls_dir.rglob("*.class")
-            if p.name.startswith("UnityPlayerActivity")
+        # The compile-only Unity stubs stay in their own folder, so everything in cls_dir belongs in the game.
+        subprocess.run(
+            [javac, "--release", "11", "-classpath", os.pathsep.join((str(android_jar), str(stub_dir))),
+             "-d", str(cls_dir), *map(str, act_srcs)],
+            check=True,
         )
-        if not act_classes:
-            raise RuntimeError("No UnityPlayerActivity*.class produced")
+        act_classes = sorted(cls_dir.rglob("*.class"))
         subprocess.run(
             [str(bt / f"d8{d8_ext}"), "--min-api", "26", "--lib", str(android_jar),
-             "--output", str(dex_dir), *map(str, act_classes)],
+             "--classpath", str(stub_dir), "--output", str(dex_dir), *map(str, act_classes)],
             check=True,
         )
+        _check_game_dex((dex_dir / "classes.dex").read_bytes())
         shutil.copyfile(dex_dir / "classes.dex", ASSETS_OUT / "game_classes.dex")
 
         # Build template_base.apk with placeholder 1x1 launcher icons (replaced on-device!).
@@ -250,6 +280,7 @@ def _audit_apk(apk_path: Path) -> None:
     )
     with zipfile.ZipFile(apk_path, "r") as zf:
         names = zf.namelist()
+        _check_game_dex(zf.read("assets/builder/game_classes.dex"))
     bad = [n for n in names if n.lower().endswith(forbidden_suffixes)]
     if bad:
         raise RuntimeError(f"Forbidden files in builder APK: {bad}")
