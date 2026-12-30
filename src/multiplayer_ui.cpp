@@ -229,7 +229,7 @@ void decorate(Obj page) {
     };
     Obj name_parent = root; Rt name_rt{{.5f, .5f}, {.5f, .5f}, {360, -250}, {260, 56}, kMid};
     if (Obj cc = find_custom_card(find_custom_card, root)) {
-      name_parent = cc; name_rt = {{.5f, 0}, {.5f, 0}, {0, 32}, {260, 56}, kMid};
+      name_parent = cc; name_rt = {{0, 1}, {0, 1}, {130, 6}, {230, 52}, kMid};
     }
     Obj nb = clone(go_of(join), name_parent); strip(go_of(nb)); place(nb, name_rt); call(nb, "set_localScale", {&s_one}); tuck_sparkle(nb);
     if (Obj t = deep(nb, "[Text - RTLTMP] Join")) { place(t, {{0, 0}, {1, 1}, {10, 0}, {-44, 0}, kMid}); std::string cn = mp_get_player_name(); setup_readout(t, cn.empty() ? "SET NAME" : ("NAME: " + cn), 14.f, 24.f); }

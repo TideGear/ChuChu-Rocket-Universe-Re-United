@@ -35,7 +35,7 @@ def package():
         for name in FILES:
             path = ROOT / name
             if (not path.resolve().is_relative_to(ROOT) or path.stat().st_size > 1024 * 1024
-                    or path.suffix not in (".txt", ".cmd", ".py", ".cpp", ".h", ".sh", ".json", ".md")):
+                    or path.suffix not in (".txt", ".cmd", ".py", ".cpp", ".h", ".hpp", ".sh", ".json", ".md")):
                 raise ValueError(name)
             text = path.read_text(encoding="utf-8")
             if "\0" in text:
