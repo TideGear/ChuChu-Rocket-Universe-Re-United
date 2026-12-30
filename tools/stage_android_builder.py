@@ -70,7 +70,7 @@ def _find_sdk() -> Path:
 def _latest_subdir(parent: Path, prefix: str = "") -> Path:
     cands = sorted(
         (p for p in parent.iterdir() if p.is_dir() and p.name.startswith(prefix)),
-        key=lambda p: [int(x) if x.isdigit() else x for x in p.name.replace("-", ".").split(".")],
+        key=lambda p: [(1, int(x), "") if x.isdigit() else (0, 0, x) for x in p.name.replace("-", ".").split(".")],
     )
     if not cands:
         raise FileNotFoundError(f"No subdirectory matching '{prefix}*' in {parent}")
