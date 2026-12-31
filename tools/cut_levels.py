@@ -16,8 +16,9 @@ from board_preview import write_preview
 
 from lan_server import DATA, ROOT, Server
 from multiplayer import host_game, launch, local_ip
+from source import long_path
 
-GAME = ROOT / "work/game"
+GAME = Path(long_path(ROOT / "work/game"))
 DATA_DIR = DATA.parents[2].name
 BUNDLES = Path(DATA_DIR) / "StreamingAssets/AssetBundles/osx"
 PREVIEW = ROOT / "work/cut"
@@ -32,7 +33,7 @@ ALT = DOUBLE + ".2"
 def scene_names():
     scenes = set()
     for path in (GAME / BUNDLES / "game").glob("*scenes-*"):
-        for obj in UnityPy.load(str(path)).objects:
+        for obj in UnityPy.load(path.read_bytes()).objects:
             if obj.type.name == "AssetBundle":
                 scenes.update(Path(k).stem.lower() for k, _ in obj.read_typetree()["m_Container"])
     if not scenes:
@@ -47,7 +48,7 @@ def bundles():
 
 def metadata():
     path = next((GAME / BUNDLES / "metagame").glob("metagamedata-*"))
-    env = UnityPy.load(str(path))
+    env = UnityPy.load(path.read_bytes())  # UnityPy cannot open a long path itself, and says nothing
     objs = {obj.path_id: obj for obj in env.objects}
 
     def ref(link):
@@ -80,7 +81,7 @@ def audit():
     battle = {name for pack in Server(DATA.read_bytes()).packs.values() for name in pack}
     rows = {}
     for name, path in [*sorted(paths.items()), (ALT, paths[DOUBLE])]:
-        data = level_data(UnityPy.load(str(path)))
+        data = level_data(UnityPy.load(path.read_bytes()))
         level = [t for t in data.values() if "GameField" in t][int(name == ALT)]
         info = objs.get(level["Information"]["m_PathID"])
         info = info.read_typetree() if info else {}
@@ -130,7 +131,7 @@ def repair(name, level_env, data, entry_id, missing):
     # no information at all. Point the copy at our own preview slot.
     level = part(data, "GameField")
     obj = next(o for o in level_env.objects if data.get(o.path_id) is level)
-    sample = UnityPy.load(str(bundles()["lavelle_constellation1_turnup"]))
+    sample = UnityPy.load(bundles()["lavelle_constellation1_turnup"].read_bytes())
     template = next(o for o in sample.objects if o.type.name == "MonoBehaviour"
                     and "GameField" in o.read_typetree())
     external = template.assets_file.externals[template.read_typetree()["Information"]["m_FileID"] - 1]
@@ -156,7 +157,7 @@ def stage(name, repaired=False, missing=()):
     if name not in NAMES:
         raise ValueError("Choose an entry from the Mac-only list.")
     source = bundles()[name]
-    dest = PREVIEW / "work/game"
+    dest = Path(long_path(PREVIEW / "work/game"))
     dest.mkdir(parents=True, exist_ok=True)
     for f in GAME.iterdir():
         if f.suffix.lower() in (".dll", ".exe"):
@@ -175,7 +176,7 @@ def stage(name, repaired=False, missing=()):
             old = bundles()[previous]
             shutil.copyfile(old, dest / old.relative_to(GAME))
         last.unlink()
-    level_env = UnityPy.load(str(source))
+    level_env = UnityPy.load(source.read_bytes())
     data = level_data(level_env)
     if name == DOUBLE:
         # The bundle contains two different levels with the same filename.

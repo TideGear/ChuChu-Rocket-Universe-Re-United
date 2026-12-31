@@ -2,6 +2,7 @@
 import sys, os, shutil, time, traceback
 from concurrent.futures import ProcessPoolExecutor, as_completed
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from source import long_path
 WIN64 = 19
 
 def serialized(f):
@@ -14,7 +15,8 @@ def convert(src, dst):
     import UnityPy
     from shaderconv import convert_shader, convert_compute
     from UnityPy.enums import BuildTarget
-    env = UnityPy.load(src); top = env.file; notes = []
+    with open(src, 'rb') as fh: env = UnityPy.load(fh.read())  # UnityPy cannot open a long path itself, and says nothing
+    top = env.file; notes = []
     sfs = list(serialized(top)) if top is not None else []
     if not sfs: return None
     for sf in sfs:
@@ -38,7 +40,7 @@ def job(a):
     except Exception: return a, None, traceback.format_exc()
 
 if __name__ == '__main__':
-    S, D = sys.argv[1], sys.argv[2]; only = sys.argv[3] if len(sys.argv) > 3 else None; jobs = []; t0 = time.time()
+    S, D = long_path(sys.argv[1]), long_path(sys.argv[2]); only = sys.argv[3] if len(sys.argv) > 3 else None; jobs = []; t0 = time.time()
     for d, _, fs in os.walk(S):
         for f in fs:
             if ':' in f: continue

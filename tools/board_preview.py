@@ -64,7 +64,7 @@ def render(field, setup):
 def write_preview(source, dest, sprite_id, field, setup):
     # The planet sprite uses a tight mesh. The generated board occupies its
     # central rectangle. The original screenshot bundle stays untouched.
-    env = UnityPy.load(str(source))
+    env = UnityPy.load(source.read_bytes())
     objs = {o.path_id: o for o in env.objects}
     sprite = objs[sprite_id].read_typetree()
     texture = objs[sprite["m_RD"]["texture"]["m_PathID"]]

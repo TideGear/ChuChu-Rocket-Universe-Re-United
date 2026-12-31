@@ -124,6 +124,11 @@ jobs:
         with:
           python-version: "3.12"
 
+      # Windows' own default, which most players have. Paths over 259 characters then fail, unlike on this machine or a developer's PC.
+      - name: Turn off long paths
+        shell: pwsh
+        run: Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem LongPathsEnabled 0
+
       - name: Build ccr-universe-server (CMake)
         shell: pwsh
         run: |
@@ -159,6 +164,8 @@ jobs:
           python tests/test_ci_host.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -X utf8 tests/test_update.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -X utf8 tests/test_long_paths.py
 
       - uses: actions/upload-artifact@v7
         with:

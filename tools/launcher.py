@@ -145,6 +145,9 @@ def build(dmg, root):
     if not status:
         (root / "work/built.txt").write_text(build_record(root))
         print("progress 1 Ready")
+    elif len(str(root)) > 140:  # the longest that has been tried; pip and some of the tools do not get much further
+        print(f"The path to this folder has {len(str(root))} characters. That may be too long for Windows. "
+              "Move it to a folder with a shorter path and run setup again.", file=sys.stderr)
     return status
 
 

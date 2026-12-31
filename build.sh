@@ -1,6 +1,6 @@
 #!/bin/bash
 # Rebuild everything that is compiled: recompiled image, generated thunks, runtime.
-set -e; cd "$(dirname "$0")"; export PATH="$PWD/work/llvm/$(ls work/llvm)/bin:$PATH"; PY=./work/venv/Scripts/python.exe
+set -e; cd "$(dirname "$0")"; export PATH="$(pwd -P)/work/llvm/$(ls work/llvm)/bin:$PATH"; PY=./work/venv/Scripts/python.exe
 APP="work/dmg/Chu Chu Rocket Universe.app/Contents"
 if [ -s work/source.txt ]; then APP=$(cygpath -u "$(cat work/source.txt)"); fi
 $PY tools/gen.py "$APP/Frameworks/GameAssembly.dylib"

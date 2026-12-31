@@ -33,6 +33,35 @@ def ruleset(data):
     return fields[:3]
 
 
+def long_path(path):
+    """The path in the form Windows opens at any length. Without it, most PCs refuse more than 259 characters."""
+    path = os.path.abspath(path)
+    if os.name != "nt" or path.startswith("\\\\?\\"):
+        return path
+    return "\\\\?\\UNC" + path[1:] if path.startswith("\\\\") else "\\\\?\\" + path
+
+
+def find_apps(folder):
+    """The Mac apps in a folder, without looking inside them."""
+    apps = []
+    for parent, names, _ in os.walk(folder):
+        found = [name for name in names if (Path(parent) / name / "Contents/Info.plist").is_file()]
+        apps += [Path(parent) / name for name in found]
+        names[:] = [name for name in names if name not in found]
+    return apps
+
+
+def shorten(app):
+    """Some disk images hold the app in one more folder. Move an app that was unpacked here out of it: work/sources/<key>/Game.app."""
+    cache = Path("work/sources").resolve()
+    if app.is_relative_to(cache) and len(app.relative_to(cache).parts) > 2:
+        try:
+            return app.rename(cache / app.relative_to(cache).parts[0] / app.name)
+        except OSError:
+            pass  # in use, so leave it
+    return app
+
+
 def disk_image(path):
     exe = os.getenv("SEVENZIP", "C:/Program Files/7-Zip/7z.exe")
     if not Path(exe).is_file():
@@ -42,7 +71,7 @@ def disk_image(path):
     cache = Path("work/sources").resolve() / key
     if not cache.exists():
         cache.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=cache.parent) as tmp:
+        with tempfile.TemporaryDirectory(dir=long_path(cache.parent)) as tmp:
             dest = Path(tmp) / "image"
             status = subprocess.call([exe, "x", "-y", "-o" + str(dest), str(path.resolve()),
                                       "-ir!*.app/Contents/Info.plist", "-ir!*.app/Contents/Resources/Data/*",
@@ -52,10 +81,10 @@ def disk_image(path):
                 raise ValueError("Could not unpack this disk image. It may be damaged or not a Mac disk image, "
                                  "or the drive may be full. Choose your Mac 1.2.1 .dmg again.")
             dest.rename(cache)
-    apps = [p.parent.parent for p in cache.rglob("*.app/Contents/Info.plist")]
+    apps = find_apps(cache)
     if len(apps) != 1:
         raise ValueError("Expected one Mac app in the DMG. Select the extracted .app folder.")
-    return apps[0]
+    return shorten(apps[0])
 
 
 @contextmanager
@@ -63,7 +92,7 @@ def bundle(path):
     """Read fixed members only. Never execute the app or extract an IPA."""
     if path.is_dir():
         def read(name, limit):
-            p = path / name
+            p = Path(long_path(path / name))
             if not p.is_file() or p.stat().st_size > limit:
                 raise ValueError("Missing or oversized " + name)
             return p.read_bytes()
@@ -98,6 +127,8 @@ def read_definitions(path):
 def inspect_source(path):
     if path.suffix.lower() == ".dmg":
         path = disk_image(path)
+    else:
+        path = shorten(path.resolve())
     with bundle(path) as (read, mac):
         info = plistlib.loads(read("Contents/Info.plist" if mac else "Info.plist", 1048576))
         if not isinstance(info, dict):
@@ -126,7 +157,7 @@ def inspect_source(path):
                 reason = report["server"]
             else:
                 for name in ("level0", "resources.assets", "sharedassets0.assets", "globalgamemanagers.assets"):
-                    if not (path / base / name).is_file():
+                    if not Path(long_path(path / base / name)).is_file():
                         reason = "Missing Mac game data file " + name
                         break
             report["windows"] = reason
