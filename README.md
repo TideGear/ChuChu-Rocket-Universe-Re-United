@@ -2,6 +2,8 @@
 
 A Windows x64 port that builds locally from your own Mac 1.2.1 game. This project ships the porting tools and launcher. You supply the game.
 
+**This is a fully human-driven, AI-powered port of ChuChu Rocket! Universe.** I direct the project and set the standard for accepting changes. AI assists with reverse engineering, implementation, testing and documentation.
+
 **The tested Mac edition has 271 extra cut-level bundles absent from the tested iOS edition.** Choose **Cut levels** in the launcher or open **CutLevels.cmd** after setup. Originals and experimental repairs are separate from normal play. Some unfinished levels may fail to load or crash. [See the level guide and duplicate list](docs/cut-levels.md).
 
 **Compatibility depends on the files inside your copy.** The sample Mac executable had already been modified before this project received it. Other 1.2.1 binaries may fail the compatibility check. To check your own `.app`, `.dmg` or `.ipa` locally, run `py -3.12 tools/build.py <target> "path to your copy" --check` (`windows`, `macos`, `linux`, `android`, `ios`). Windows x64 (from Mac 1.2.1) and native Android ARM64 relink (from iOS 1.3.0, verified on ARM64 Android 11 hardware at 60 fps including cross-platform Windows ↔ Android LAN, dedicated server, and internet P2P) are playable; macOS and iOS native patchers stage patched bundles ready to compile/sign on a Mac or pack with CI binaries; Linux x64 launches the Windows x64 build via Wine/Proton + DXVK (`tools/play_linux.sh`). See [the platform roadmap](docs/roadmap.md).
