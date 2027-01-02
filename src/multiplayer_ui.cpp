@@ -248,6 +248,7 @@ extern "C" __declspec(dllexport) SV void ccr_lobby_share(Obj sheet, int, void*) 
 
 void mp_ui_tick() {
   if (mp_take_host_left()) say("Host left", "The host closed the lobby.");
+  if (mp_take_incompatible()) say("Incompatible game rules", "Both players need matching multiplayer rules. Update Re-United on both devices.");
   Obj page = g_lobby.get(); if (!page) return; if (g_decorate) { g_decorate = false; decorate(page); }
   bool in_lobby = flag(page, kInLobby), host = flag(page, kIsHost);
   std::string srv = mp_get_server(); bool has_srv = !srv.empty();

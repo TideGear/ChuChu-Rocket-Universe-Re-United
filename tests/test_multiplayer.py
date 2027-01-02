@@ -104,7 +104,7 @@ class PC:
 
     def ask(self, line):
         self.p.stdin.write(line + "\n")
-        return self.q.get(timeout=5).partition(" ")[2] if line.split()[0] in ("state", "invite", "accept", "host_left") else None
+        return self.q.get(timeout=5).partition(" ")[2] if line.split()[0] in ("state", "invite", "accept", "host_left", "incompatible") else None
 
     def until(self, state, limit=8):
         stop = time.time() + limit
@@ -313,6 +313,7 @@ class Multiplayer(unittest.TestCase):
         self.assertEqual(b.error, 1561264431)
         self.assertIsNone(b.join("QQQQ"))
         self.assertEqual(b.error, 164390303)
+        self.assertEqual(b.ask("incompatible"), "0")
         self.assertIsNone(b.join("../x"))
         teams = [[0, [0, 1], 2], [1, [2, 3], 2], [2, [], 0], [3, [], 0]]
         guest.send("LobbyTeamUpdate", [[0, [3, 2, 1, 0], 4], *teams[1:]])
@@ -352,7 +353,10 @@ class Multiplayer(unittest.TestCase):
         other.write_bytes(encode("Definitions", fields[0], fields[1], rules, fields[3]))
         self.addCleanup(other.unlink)
         host = self.pc().create()
-        self.assertIsNone(self.pc(CCR_DEFS=str(other)).join(host.code))
+        guest = self.pc(CCR_DEFS=str(other))
+        self.assertIsNone(guest.join(host.code))
+        self.assertEqual(guest.ask("incompatible"), "1")
+        self.assertEqual(guest.ask("incompatible"), "0")
 
     def test_cross_edition_mac_ios(self):
         ios_defs = ROOT / "work/ipa/Payload/ChuChu.app/Data/Raw/Game Definitions/game_definitions.bytes"

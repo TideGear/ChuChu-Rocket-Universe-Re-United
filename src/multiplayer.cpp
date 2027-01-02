@@ -106,6 +106,7 @@ constexpr u32 kPlaceArrow = 0xD09CD371;  // GameModeBattle.ProcessQueue compares
 
 std::atomic<bool> g_dedicated_stop{false};
 std::atomic<bool> g_host_left{false};
+std::atomic<bool> g_incompatible{false};
 bool g_dedicated = false;
 MpServerConfig g_cfg;
 
@@ -1661,18 +1662,21 @@ struct Search {
   Sock s;
   bool online = false;
   Remote remote;
+  bool incompatible = false;
 };
 std::list<Search> g_search;
 std::map<string, Remote> g_tunnels;
 
-enum class No { Code, Full, Now };
+enum class No { Code, Full, Now, Version };
+constexpr char kVersionError[] = "Incompatible game rules";
 string refuse(No why) {
   static const struct {
     int number, text;
     const char* log;
   } t[] = {{983172068, 164390303, "Invalid lobby code"},
            {-2024000871, 1561264431, "Lobby full"},
-           {1930544219, 56371560, "Lobby unavailable"}};
+           {1930544219, 56371560, "Lobby unavailable"},
+           {1930544219, 56371560, kVersionError}};
   auto& e = t[(int)why];
   return encode("LobbyResult", {A({U((u64)(s64)e.number), U(1), S(e.log), V{}, U((u64)(s64)e.text)})});
 }
@@ -1790,7 +1794,7 @@ void handle_request(Conn* c, const string& path, const string& body, const strin
   if (c->local || g_dedicated) {
     if (g_dedicated && !tag.empty() && tag != g_rules.tag) {
       rt_log("multiplayer: dedicated refused a different version");
-      return reply(c, refuse(No::Now));
+      return reply(c, refuse(No::Version));
     }
     if (path == "/") {
       return reply(c, "{\"code\":0,\"server\":\"http://" + url_base_for(c) + "/\"}", "application/json");
@@ -1833,7 +1837,7 @@ void handle_request(Conn* c, const string& path, const string& body, const strin
     }
   } else if (tag != g_rules.tag) {
     rt_log("multiplayer: refused a different version");
-    return reply(c, refuse(No::Now));
+    return reply(c, refuse(No::Version));
   }
   if (path == "/matchmaking/match" && !c->internet) {
     auto r = quick_room();
@@ -1860,6 +1864,7 @@ void fetched(Conn* u) {
   try {
     if (h == string::npos) throw Bad{"no answer"};
     auto f = Reader{std::string_view(u->in).substr(h + 4)}.message(quick ? "MatchResult" : "LobbyResult");
+    if (f[0].a.size() > 2 && f[0].a[2].s == kVersionError) g_incompatible = true;
     int url = quick ? 4 : 1;
     if (!f[0].set && f[url].set) {
       string id = "/remote/" + hex(random_bytes(8));
@@ -2129,11 +2134,19 @@ void answer_search() {
   int n;
   while ((n = (int)recvfrom(g_udp, b, sizeof b, 0, (sockaddr*)&a, &l)) > 0 || (n < 0 && sock_connreset())) {
     l = sizeof a;
-    if (n != 25 || memcmp(b, "CCR?", 4) || g_rules.tag != string(b + 12, 9) ||
+    if (n != 25 || memcmp(b, "CCR?", 4) ||
         !private_ip(ntohl(a.sin_addr.s_addr)))
       continue;
     string code(b + 21, 4);
     auto it = g_rooms.find(code);
+    if (g_rules.tag != string(b + 12, 9)) {
+      // Report only an exact lobby match. Never offer an incompatible host to quick match.
+      if (it != g_rooms.end()) {
+        string r = "CCR-" + string(b + 4, 8);
+        sendto(g_udp, r.data(), (int)r.size(), 0, (sockaddr*)&a, sizeof a);
+      }
+      continue;
+    }
     bool have = (code == "----") ? (!!quick_room() || g_dedicated) : (it != g_rooms.end());
     Sock tcp_sock = g_dedicated ? g_gate : g_lan;
     if (!have || tcp_sock == kBadSock) continue;
@@ -2169,6 +2182,10 @@ void run_searches() {
     while (!done && q.s != kBadSock &&
            ((n = (int)recvfrom(q.s, b, sizeof b, 0, (sockaddr*)&a, &l)) > 0 || (n < 0 && sock_connreset()))) {
       l = sizeof a;
+      if (n == 12 && !memcmp(b, "CCR-", 4) && !memcmp(b + 4, q.id.data(), 8)) {
+        q.incompatible = true;  // A compatible host with the same code still takes precedence.
+        continue;
+      }
       if (n != 14 || memcmp(b, "CCR!", 4) || memcmp(b + 4, q.id.data(), 8)) continue;
       Remote r;
       r.to = addr(ntohl(a.sin_addr.s_addr), (u8)b[12] << 8 | (u8)b[13]);
@@ -2181,6 +2198,9 @@ void run_searches() {
       else if (q.quick) {
         auto r = make_room(true);
         reply(q.who, r ? admit(r, true, q.who, q.player_name) : refuse(No::Now));
+      } else if (q.incompatible) {
+        g_incompatible = true;
+        reply(q.who, refuse(No::Version));
       } else {
         reply(q.who, refuse(No::Code));
       }
@@ -2586,6 +2606,7 @@ void mp_play_level(const std::string& level) {
 }
 
 bool mp_take_host_left() { return g_host_left.exchange(false); }
+bool mp_take_incompatible() { return g_incompatible.exchange(false); }
 
 void mp_stop_dedicated() { g_dedicated_stop.store(true); }
 

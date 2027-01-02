@@ -926,6 +926,9 @@ void rt_mp_ui_tick() {
   if (mp_take_host_left()) {
     rt_host_toast("Host closed the lobby.");
   }
+  if (mp_take_incompatible()) {
+    rt_host_toast("Incompatible game rules. Update Re-United on both devices.");
+  }
 
   Obj page = g_lobby.get();
   if (!page) {
