@@ -288,6 +288,8 @@ void cut_title_button(Obj splash) {
   call(mine, "set_name", {str("[Button] Cut Levels")});
   struct Rect { float x, y, w, h; } size = unbox<Rect>(call(story, "get_rect"));
   V3 middle = unbox<V3>(call(row, "get_localPosition"));
+  middle.y += 64;  // Leave more room below the second row when Cut Levels is available.
+  call(row, "set_localPosition", {&middle});
   middle.y -= 178;
   place(mine, {kMid, kMid, {0, 0}, {size.w, size.h}, kMid});
   call(mine, "set_localPosition", {&middle});

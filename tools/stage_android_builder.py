@@ -35,6 +35,7 @@ PY_TOOL_MODULES = [
     "machlib.py",
     "macho_patch.py",
     "convert_ios_android.py",
+    "cut_import.py",
     "msl2glsl.py",
     "msl2hlsl.py",
     "blob2020.py",

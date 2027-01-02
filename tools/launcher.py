@@ -15,11 +15,11 @@ from source import mac_copies
 BUILD_FILES = [
     "setup.sh", "build.sh", "requirements.txt", "tools/mac_only.txt",
     *("src/" + name for name in (
-        "achievements.cpp", "achievement_catalog.h", "achievements_ui.cpp", "achievements.h", "game_ui.h", "game_addr.h", "medal.h", "net_words.hpp", "net_word_list.hpp", "profanity.h", "multiplayer.cpp", "multiplayer_ui.cpp", "multiplayer.h",
+        "achievements.cpp", "achievement_catalog.h", "achievements_ui.cpp", "cut_levels_ui.h", "achievements.h", "game_ui.h", "game_addr.h", "medal.h", "net_words.hpp", "net_word_list.hpp", "profanity.h", "multiplayer.cpp", "multiplayer_ui.cpp", "multiplayer.h",
         "api.cpp", "cxx.cpp", "libc.cpp", "main.cpp", "net.cpp", "plugins.cpp",
         "testinput.cpp", "rt.h", "icall.h")),
     *("tools/" + name + ".py" for name in (
-        "source", "image_safety", "unity_installer", "lan_protocol", "lan_server", "multiplayer", "cut_levels", "board_preview",
+        "source", "image_safety", "unity_installer", "lan_protocol", "lan_server", "multiplayer", "cut_levels", "cut_import", "board_preview",
         "gen", "macho_syms", "machlib", "recomp", "convert_assets", "app_icon",
         "blob", "blob2020", "msl2hlsl", "shaderconv", "dxc")),
 ]
