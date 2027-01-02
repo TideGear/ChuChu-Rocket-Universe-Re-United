@@ -6,6 +6,7 @@ here. Making an image safe replaces the text of such a script with a harmless no
 """
 import argparse
 import filecmp
+import hashlib
 import mmap
 import os
 from pathlib import Path
@@ -226,6 +227,22 @@ def compare(path, out, found, tmp):
         raise ValueError("The safe copy differs in more than the script. The disk image was not changed.")
 
 
+def game_hashes(image, folder):
+    """Check the app separately in case a script's bytes also occur inside game data."""
+    if unpack(image, folder, "-ir!*.app/Contents/*"):
+        raise ValueError("Could not verify every game file. The disk image was not changed.")
+    hashes = {}
+    for file in folder.rglob("*"):
+        if file.is_symlink():
+            raise ValueError("Cannot verify a linked game file. The disk image was not changed.")
+        if file.is_file():
+            with file.open("rb") as stream:
+                hashes[file.relative_to(folder)] = hashlib.file_digest(stream, "sha256").digest()
+    if not hashes:
+        raise ValueError("No game files found. The disk image was not changed.")
+    return hashes
+
+
 def make_safe(path):
     """Replace the image by a safe copy of itself. The original stays as it was unless the copy passes every check."""
     path = Path(path).resolve()
@@ -240,6 +257,10 @@ def make_safe(path):
             raise ValueError("The safe copy did not pass its test. The disk image was not changed.")
         shutil.rmtree(tmp / "parts")
         compare(path, out, found, tmp)
+        original = game_hashes(path, tmp / "original-app")
+        if original != game_hashes(out, tmp / "clean-app"):
+            raise ValueError("Game files differ. The disk image was not changed.")
+        print(f"Verified identical paths and SHA-256 hashes for all {len(original)} game files.", flush=True)
         if scan(out):
             raise ValueError("The safe copy still contains the script. The disk image was not changed.")
         os.replace(out, path)
