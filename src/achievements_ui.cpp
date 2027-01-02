@@ -348,6 +348,23 @@ SV void ccr_hide_game_center(uint8_t* wrapper, void*) {
 }
 #endif
 
+#if defined(CCR_GAME_130) && !defined(CCR_HOSTED)
+// The 1.3.0 puzzle HUD binds the controller shoulder button but misses the PC Play keys.
+static void puzzle_keyboard() {
+  auto pressed = [](int key) { return unbox<u8>(scall("UnityEngine", "Input", "GetKeyDown(UnityEngine.KeyCode)", {&key})); };
+  if (!pressed(32) && !pressed(13)) return;
+  if (unbox<float>(scall("UnityEngine", "Time", "get_timeScale")) <= 0) return;
+  each_loaded("Game.UI", "OverlayHudGameModePuzzle", [](Obj hud) {
+    if (!unbox<u8>(call(hud, "get_isActiveAndEnabled"))) return false;
+    Obj play = deep(tr_of(go_of(hud)), "[Button] Play Puzzle");
+    Obj b = play ? button_in(play) : nullptr;
+    if (!b || !unbox<u8>(call(b, "get_isActiveAndEnabled")) || !unbox<u8>(call(b, "IsInteractable"))) return false;
+    call(b, "Press");
+    return true;
+  });
+}
+#endif
+
 void ach_ui_tick(unsigned pad_buttons, float pad_y) {
   using Clock = std::chrono::steady_clock; static auto last = Clock::now(); auto now = Clock::now();
   float dt = std::min(.1f, std::chrono::duration<float>(now - last).count()); last = now;
@@ -355,5 +372,8 @@ void ach_ui_tick(unsigned pad_buttons, float pad_y) {
 #ifdef CCR_GAME_130
   static int frames = 0; if (frames++ % 60 == 0) refresh_achievements();
   cut_title_tick(); cut_tick(pad_buttons, pad_y, dt);
+#ifndef CCR_HOSTED
+    puzzle_keyboard();
+#endif
 #endif
 }

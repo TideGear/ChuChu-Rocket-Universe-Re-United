@@ -833,6 +833,7 @@ struct Lobby {
   bool cpus = true;
   int host = 0;
   u64 round = 0;
+  string cut_scene;
   Clock autostart = 0;
   std::set<int> ready;
   std::map<u64, u64> won;
@@ -916,7 +917,8 @@ struct Lobby {
     string scene = l[round++ % l.size()];
     if (clients.size() == 1 && !g_dedicated) {
       std::lock_guard<std::mutex> lock(g_level_mu);
-      if (!g_level.empty()) scene = g_level;
+      if (round == 1) cut_scene.swap(g_level);  // This lobby only. A later CPU game uses its own map pack.
+      if (!cut_scene.empty()) scene = cut_scene;
     }
     rt_log("lobby: %s loading %s", code.c_str(), scene.c_str());
     broadcast("BattleLoad", {S(scene)});

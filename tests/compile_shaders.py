@@ -11,7 +11,7 @@ def job(f):
     if c is None: os.makedirs('work/hlslfail',exist_ok=True); open('work/hlslfail/'+os.path.basename(f)[:-6]+'.hlsl','w').write(h)
     return f,nm,c,m,h
 if __name__=='__main__':
-    t=time.time(); fs=sorted(glob.glob('work/msl/*.metal'),key=os.path.getsize,reverse=True); ok=0; err=collections.defaultdict(list); w=collections.Counter()
+    t=time.time(); fs=sorted(glob.glob(os.path.join(os.getenv('CCR_MSL','work/msl'),'*.metal')),key=os.path.getsize,reverse=True); ok=0; err=collections.defaultdict(list); w=collections.Counter()
     with ProcessPoolExecutor(14) as ex:
         for f,nm,c,m,h in ex.map(job,fs,chunksize=4):
             if c: ok+=1; w.update(set(re.findall(r'warning (X\d+: [^\n]*)',m)))

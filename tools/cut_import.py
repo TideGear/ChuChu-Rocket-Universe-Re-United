@@ -14,6 +14,7 @@ The game crashes without any of these.
 No existing file changes except the catalogue, which gains the levels and a "cut_levels" entry that the in-game list reads.
 """
 import json
+import hashlib
 import re
 import struct
 import sys
@@ -131,6 +132,11 @@ def scenery(wanted, world, shape, scenes):
     return next((scenes[x][0] for x in tries if scenes.get(x, ("", ""))[1] == world), None)
 
 
+def needs_cat_spawn(data):
+    # Only multiplayerbattleleveldefinition. Its preplaced cat enters UpdateTurn without a trajectory.
+    return hashlib.sha256(data).hexdigest() == "1f22120ee730eb5d002c3e98a52ebd8f16bedf78b327c1280bb7e6d6fabb606c"
+
+
 def fill_pieces(data):
     """Give a value to what the level's pieces leave empty. They are stored in Odin Serializer's binary format."""
     def text(s):
@@ -142,6 +148,22 @@ def fill_pieces(data):
         return b"\x01" + text(name) + b"\x2f" + struct.pack("<i", number) + text(kind) + struct.pack("<i", number) + body() + b"\x05"
 
     number = 1000000
+    if needs_cat_spawn(data):
+        # The file already defines spawner, instruction array and instruction as Odin types 2, 3 and 4.
+        # Reuse the cat's object ID, node, name and direction. Emit it once when play begins.
+        cat = data.index(b"GameLogic.Definitions.EntityKapuKapuDef") - 11
+        fields = data[data.index(b"\x17" + text("NodeId"), cat):-3]
+        weights = record("ExitWeightings", "GameLogic.Definitions.EntitySpawnerBaseDef+SpawnerDirectionInstruction, Assembly-CSharp",
+                         lambda: record("ExitDirectionWeightings", "System.Single[], mscorlib",
+                                        lambda: b"\x08" + struct.pack("<ii4f", 4, 4, 1, 0, 0, 0)))
+        data = (data[:cat] + b"\x02\x30" + struct.pack("<ii", 2, 5) + fields
+                + b"\x01" + text("Instructions") + b"\x30" + struct.pack("<ii", 3, 6)
+                + b"\x06" + struct.pack("<q", 1) + b"\x04\x30" + struct.pack("<i", 4)
+                + b"\x1f" + text("StartTime") + struct.pack("<f", 0) + weights
+                + b"\x1d" + text("UnitType") + struct.pack("<q", 1)
+                + b"\x17" + text("Count") + struct.pack("<i", 1) + b"\x2d" + text("Interval")
+                + b"\x2b" + text("Repeat") + b"\x00\x05\x07\x05"
+                + b"\x17" + text("RandomSeed") + struct.pack("<i", 0) + b"\x05\x07\x05")
     path = lambda: record("m_path", "System.Int32[], mscorlib", lambda: b"\x08" + struct.pack("<ii", 0, 4)) + b"\x17" + text("m_turns") + struct.pack("<i", 2)
     values = {"Interval": ("System.Single[], mscorlib", lambda: b"\x08" + struct.pack("<iif", 1, 4, 1 / 3)),
               "ExitWeightings": ("GameLogic.Definitions.EntitySpawnerBaseDef+SpawnerDirectionInstruction, Assembly-CSharp", lambda: record(
@@ -220,6 +242,8 @@ def convert(source, target, name, infos, platform, scenes):
             old = bytes(part["serializationData"]["SerializedBytes"])
             new = fill_pieces(old)
             if new != old:
+                if needs_cat_spawn(old):
+                    done.append("The cat spawns once at its original tile when play begins so it has a movement path.")
                 done.append("Some pieces were not set up (mouse spawners, springboards or trampolines). They have plain values now.")
                 part["serializationData"]["SerializedBytes"] = list(new)
                 sf.objects[i].save_typetree(part)

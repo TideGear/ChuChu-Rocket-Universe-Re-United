@@ -28,9 +28,22 @@ int main(int argc, char** argv) {
   std::string td = std::string(d) + "/../tdir/a/b"; P dp[] = {il2cpp_string_new(td.c_str())}; call("System.IO", "Directory", "CreateDirectory", 1, 0, dp); r = call("System.IO", "Directory", "Exists", 1, 0, dp); if (r) printf("CreateDirectory ok = %d\n", *(bool*)il2cpp_object_unbox(r));
   P wt[] = {il2cpp_string_new((td + "/x.txt").c_str()), il2cpp_string_new("hello world")}; call("System.IO", "File", "WriteAllText", 2, 0, wt); r = call("System.IO", "File", "ReadAllText", 1, 0, wt); if (r) ps("roundtrip", r);
   // GC stress across threads: keep a live linked graph, verify contents after collections
+  // Unity 2020 uses incremental collection. Managed reference stores must mark the array dirty.
+  FN(void, il2cpp_gc_wbarrier_set_field, P, P*, P);
+  auto incremental = (bool (*)())GetProcAddress(h, "il2cpp_gc_is_incremental");
+  const bool barrier = incremental && incremental();
   P oc = cls("System", "Object"); std::vector<std::thread> ts; volatile long bad = 0, made = 0; DWORD t0 = GetTickCount();
   for (int t = 0; t < 8; t++) ts.emplace_back([&, t] { P th = il2cpp_thread_attach(il2cpp_domain_get()); { P keep = il2cpp_array_new(oc, 64); unsigned gh = il2cpp_gchandle_new(keep, false);
-      for (int i = 0; i < 300000; i++) { P* arr = (P*)((char*)il2cpp_gchandle_get_target(gh) + 32); char b[32]; sprintf(b, "%d:%d", t, i); arr[i % 64] = il2cpp_string_new(b); if (i >= 64) { int j = i - 40; P s = arr[j % 64]; sprintf(b, "%d:%d", t, j); if (str(il2cpp_string_chars(s), il2cpp_string_length(s)) != b) InterlockedIncrement(&bad); } InterlockedIncrement(&made); }
+      for (int i = 0; i < 300000; i++) {
+        P array = il2cpp_gchandle_get_target(gh);
+        P* arr = (P*)((char*)array + 32);
+        char b[32]; sprintf(b, "%d:%d", t, i);
+        P value = il2cpp_string_new(b);
+        if (barrier) il2cpp_gc_wbarrier_set_field(array, &arr[i % 64], value);
+        else arr[i % 64] = value;
+        if (i >= 64) { int j = i - 40; P s = arr[j % 64]; sprintf(b, "%d:%d", t, j); if (str(il2cpp_string_chars(s), il2cpp_string_length(s)) != b) InterlockedIncrement(&bad); }
+        InterlockedIncrement(&made);
+      }
       // exceptions on worker threads
       for (int i = 0; i < 2000; i++) { P ex = 0; P a[] = {il2cpp_string_new("zz")}; il2cpp_runtime_invoke(il2cpp_class_get_method_from_name(il2cpp_class_from_name(cor, "System", "Int32"), "Parse", 1), 0, a, &ex); if (!ex) InterlockedIncrement(&bad); } } il2cpp_thread_detach(th); });
   for (int i = 0; i < 40; i++) { il2cpp_gc_collect(2); Sleep(20); } for (auto& t : ts) t.join();

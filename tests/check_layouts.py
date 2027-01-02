@@ -2,6 +2,7 @@
 import sys,os,struct,collections,UnityPy,lz4.block; sys.path.insert(0,'tools')
 from concurrent.futures import ProcessPoolExecutor
 import blob as B, msl2hlsl as M
+import blob2020
 R=os.getenv('CCR_APP', 'work/dmg/Chu Chu Rocket Universe.app/Contents')+'/Resources'
 def job(p):
     c=collections.Counter()
@@ -14,8 +15,16 @@ def job(p):
         if n=='Hidden/Internal-GUIRoundedRect': c['rounded in '+os.path.basename(p)]+=1
         for i,pl in enumerate(t['platforms']):
             c['platform',pl]+=1
-            b=lz4.block.decompress(cb[t['offsets'][i]:t['offsets'][i]+t['compressedLengths'][i]],uncompressed_size=t['decompressedLengths'][i]); es=B.parse(b)
-            c['repack same' if sorted(B.pack(e) for e in es)==sorted(b[o:o+l] for o,l in (struct.unpack_from('<2i',b,4+8*k) for k in range(len(es)))) else 'repack DIFF']+=1
+            if isinstance(t['offsets'][i],list):
+                offsets, lengths, sizes = (t[key][i] for key in ('offsets','compressedLengths','decompressedLengths'))
+                segments = [lz4.block.decompress(cb[o:o+l],uncompressed_size=z) for o,l,z in zip(offsets,lengths,sizes,strict=True)]
+                es = blob2020.parse_platform_blobs(cb,offsets,lengths,sizes)
+                for k,e in enumerate(es):
+                    o,l,s = struct.unpack_from('<3I',segments[0],4+12*k)
+                    c['repack same' if blob2020.pack_entry(e)==segments[s][o:o+l] else 'repack DIFF']+=1
+            else:
+                b=lz4.block.decompress(cb[t['offsets'][i]:t['offsets'][i]+t['compressedLengths'][i]],uncompressed_size=t['decompressedLengths'][i]); es=B.parse(b)
+                c['repack same' if sorted(B.pack(e) for e in es)==sorted(b[o:o+l] for o,l in (struct.unpack_from('<2i',b,4+8*k) for k in range(len(es)))) else 'repack DIFF']+=1
             for e in es:
                 c['entry']+=1
                 for nm,ty,ix,ex in e['binds']:
