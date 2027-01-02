@@ -8,18 +8,20 @@ import shutil
 import subprocess
 import sys
 
+import image_safety
 from lan_server import ROOT
+from source import mac_copies
 
 BUILD_FILES = [
     "setup.sh", "build.sh", "requirements.txt", "tools/mac_only.txt",
     *("src/" + name for name in (
-        "achievements.cpp", "achievement_catalog.h", "achievements_ui.cpp", "achievements.h", "game_ui.h", "medal.h", "net_words.hpp", "net_word_list.hpp", "profanity.h", "multiplayer.cpp", "multiplayer_ui.cpp", "multiplayer.h",
+        "achievements.cpp", "achievement_catalog.h", "achievements_ui.cpp", "achievements.h", "game_ui.h", "game_addr.h", "medal.h", "net_words.hpp", "net_word_list.hpp", "profanity.h", "multiplayer.cpp", "multiplayer_ui.cpp", "multiplayer.h",
         "api.cpp", "cxx.cpp", "libc.cpp", "main.cpp", "net.cpp", "plugins.cpp",
         "testinput.cpp", "rt.h", "icall.h")),
     *("tools/" + name + ".py" for name in (
-        "source", "lan_protocol", "lan_server", "multiplayer", "cut_levels", "board_preview",
+        "source", "image_safety", "unity_installer", "lan_protocol", "lan_server", "multiplayer", "cut_levels", "board_preview",
         "gen", "macho_syms", "machlib", "recomp", "convert_assets", "app_icon",
-        "blob", "msl2hlsl", "shaderconv", "dxc")),
+        "blob", "blob2020", "msl2hlsl", "shaderconv", "dxc")),
 ]
 
 
@@ -130,6 +132,13 @@ def prepare(dmg, root):
 def build(dmg, root):
     print("progress 0.02 Checking build tools")
     bash, sevenzip = build_tools(root)
+    os.environ["SEVENZIP"] = sevenzip.as_posix()
+    if dmg.suffix.lower() == ".dmg":
+        try:
+            image_safety.confirm(dmg)
+        except image_safety.UnsafeImage as exc:
+            print("wrong-input game", exc, file=sys.stderr)
+            return 2
     if not up_to_date(root):
         # A ZIP has no time zone, so its files can look older than what was compiled from the previous ones.
         for path in (root / "build").glob("*.o"):
@@ -172,7 +181,7 @@ def build_before_play(root, playable, managed):
         pass
     if not source or not (source / "Contents").is_dir():
         if managed and not playable:
-            raise ValueError("Run launcher setup with your Mac 1.2.1 DMG first.")
+            raise ValueError("Run launcher setup with your Mac disk image first.")
         source = None if managed else pick_image()
     if source:
         announce("Building the game after the update. This takes a minute or two." if playable else
@@ -191,12 +200,20 @@ def build_before_play(root, playable, managed):
 
 
 def pick_image():
-    images = [p for folder in (ROOT, ROOT / "Original Game Files") for pattern in ("*.dmg", "*.app")
-              for p in folder.glob(pattern) if p.suffix.lower() == ".dmg" or (p / "Contents").is_dir()]
+    """The player's own copy beside the program, the newest version if there are several. Ask when there is none."""
+    folders = ROOT, ROOT / "Original Game Files"
+    images = [p for folder in folders for p in folder.glob("*") if p.suffix.lower() in (".dmg", ".app")]
     if len(images) == 1:
         return images[0]
+    if images:
+        print("progress 0.01 Looking at your game files")
+        os.environ["SEVENZIP"] = build_tools(ROOT)[1].as_posix()
+        if copies := mac_copies(*folders):
+            version, image = copies[0]
+            announce(f"Using {image.name} (Mac {version}).")
+            return image
     from tkinter.filedialog import askopenfilename
-    name = askopenfilename(title="Choose your Mac 1.2.1 disk image", filetypes=[("Mac game", "*.dmg")])
+    name = askopenfilename(title="Choose your Mac disk image: 1.3.0 if you have it, otherwise 1.2.1", filetypes=[("Mac game", "*.dmg")])
     return Path(name) if name else None
 
 

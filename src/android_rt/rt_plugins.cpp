@@ -172,6 +172,7 @@ static void* handler_for_va(uint64_t va) {
     // SettingsPage.Action_OnBack -> StateMachine.SetState
     case 0xD776C4: return reinterpret_cast<void*>(ccr_settings_back);
     case 0xE0DEF8: return reinterpret_cast<void*>(ccr_hide_game_center);   // GameCenterAccessPointWrapper.Awake
+    case 0xE38970: return reinterpret_cast<void*>(ccr_store_result);       // GameRuntimeManager.OnGameResult -> StoreGameResult
 
     // Not implemented on Android: local notifications, FairPlay, Share (replaced by rt_mp_ui), HealthMonitor, OutputPlugin and
     // the Game Center access point. Returning zero keeps callers that read a result from seeing a leftover register.

@@ -252,12 +252,18 @@ typedef SV void* (*svstart)(void*);
 struct Thr { HANDLE h; DWORD tid; svstart fn; void* arg; bool detached; void* top; };
 static thread_local Thr* t_self;
 static SV Thr* m_pthread_self() { if (!t_self) { t_self = new Thr{}; t_self->tid = GetCurrentThreadId(); ULONG_PTR lo, hi; GetCurrentThreadStackLimits(&lo, &hi); t_self->top = (void*)hi; } return t_self; }
-struct Key { std::atomic<int> used; SV void (*dtor)(void*); }; static Key g_keys[512]; static thread_local void* t_vals[512]; static DWORD g_fls = FLS_OUT_OF_INDEXES; static thread_local bool t_reg;
-void rt_thread_exit() { for (int r = 0; r < 4; r++) { bool any = false; for (int i = 1; i < 512; i++) if (t_vals[i] && g_keys[i].used) { void* v = t_vals[i]; t_vals[i] = nullptr; if (g_keys[i].dtor) { g_keys[i].dtor(v); any = true; } } if (!any) break; } }
-static SV int m_key_create(u64* k, SV void (*d)(void*)) { if (g_fls == FLS_OUT_OF_INDEXES) g_fls = FlsAlloc([](void* p) { if (p) rt_thread_exit(); }); for (int i = 1; i < 512; i++) { int z = 0; if (g_keys[i].used.compare_exchange_strong(z, 1)) { g_keys[i].dtor = d; *k = i; return 0; } } return 35; }
-static SV int m_key_delete(u64 k) { g_keys[k].dtor = nullptr; g_keys[k].used = 0; return 0; }
-static SV void* m_getspecific(u64 k) { return t_vals[k]; }
-static SV int m_setspecific(u64 k, void* v) { if (!t_reg) { t_reg = true; FlsSetValue(g_fls, (void*)1); } t_vals[k] = v; return 0; }
+// Mac 1.3.0 reads and writes its thread values straight through gs:[key * 8], where macOS keeps them. On Windows gs is the thread's TEB, whose
+// 64 TLS slots start at 0x1480, so a key is a real TLS slot's place in it and the game's own instructions find the right value.
+constexpr u64 TEB_TLS = 0x1480 / 8; constexpr int TLS_SLOTS = 64;
+struct Key { std::atomic<int> used; SV void (*dtor)(void*); }; static Key g_keys[TLS_SLOTS]; static DWORD g_fls = FLS_OUT_OF_INDEXES; static thread_local bool t_reg;
+void rt_thread_exit() { for (int r = 0; r < 4; r++) { bool any = false; for (int i = 0; i < TLS_SLOTS; i++) if (g_keys[i].used) { u64 at = (TEB_TLS + i) * 8; void* v = (void*)__readgsqword(at); if (!v) continue; __writegsqword(at, 0); if (auto d = g_keys[i].dtor) { d(v); any = true; } } if (!any) break; } }
+static SV int m_key_create(u64* k, SV void (*d)(void*)) {
+  if (g_fls == FLS_OUT_OF_INDEXES) g_fls = FlsAlloc([](void* p) { if (p) rt_thread_exit(); });
+  DWORD i = TlsAlloc(); if (i >= TLS_SLOTS) { if (i != TLS_OUT_OF_INDEXES) TlsFree(i); rt_log("no thread storage slot is left"); return 35; }
+  g_keys[i].dtor = d; g_keys[i].used = 1; *k = TEB_TLS + i; return 0; }
+static SV int m_key_delete(u64 k) { u64 i = k - TEB_TLS; if (i >= TLS_SLOTS || !g_keys[i].used) return 22; g_keys[i].used = 0; g_keys[i].dtor = nullptr; TlsFree((DWORD)i); return 0; }
+static SV void* m_getspecific(u64 k) { return (void*)__readgsqword(k * 8); }
+static SV int m_setspecific(u64 k, void* v) { if (!t_reg) { t_reg = true; FlsSetValue(g_fls, (void*)1); } __writegsqword(k * 8, (u64)v); return 0; }
 static unsigned __stdcall thr_main(void* p) { t_self = (Thr*)p; ULONG_PTR lo, hi; GetCurrentThreadStackLimits(&lo, &hi); t_self->top = (void*)hi; rt_prestack(); t_self->fn(t_self->arg); rt_thread_exit(); return 0; }
 static SV int m_pthread_create(Thr** o, void*, svstart f, void* a) { auto* t = new Thr{}; t->fn = f; t->arg = a; unsigned id; t->h = (HANDLE)_beginthreadex(nullptr, 1 << 20, thr_main, t, CREATE_SUSPENDED | STACK_SIZE_PARAM_IS_A_RESERVATION, &id); if (!t->h) { delete t; return 35; } t->tid = id; *o = t; ResumeThread(t->h); return 0; }
 static SV int m_pthread_detach(Thr* t) { t->detached = true; return 0; } static SV int m_pthread_equal(Thr* a, Thr* b) { return a == b; } static SV void* m_stackaddr(Thr* t) { return t->top; }
@@ -296,12 +302,29 @@ static SV void* m_getsect(const u8* mh, const char* seg, const char* sect) {
 }
 static SV int m_zero() { return 0; } static SV int m_notty() { return fail(25); }
 static std::string base(const char* p) { const char* s = strrchr(p, '/'); std::string b = s ? s + 1 : p; size_t d = b.find('.'); return d == b.npos ? b : b.substr(0, d); }
-static SV void* m_dlopen(const char* p, int) { if (!p) return (void*)1; std::string b = base(p); for (const char* k : {"HLMacCore", "macOSControllerPlugin", "__Internal", "CoreFoundation", "CFNetwork", "libc", "libSystem", "MonoPosixHelper"}) if (b == k) return (void*)1; rt_log("dlopen(%s) -> not available", p); return nullptr; }
+static SV void* m_dlopen(const char* p, int) { if (!p) return (void*)1; std::string b = base(p); for (const char* k : {"HLMacCore", "macOSControllerPlugin", "FairPlayWrapper", "__Internal", "CoreFoundation", "CFNetwork", "libc", "libSystem", "MonoPosixHelper"}) if (b == k) return (void*)1; rt_log("dlopen(%s) -> not available", p); return nullptr; }
 static SV void* m_dlsym(void*, const char* n) { std::string s = std::string("_") + n; void* r = rt_find(s.c_str()); if (!r) r = img_export(s.c_str()); if (!r) rt_log("dlsym(%s) -> not available", n); return r; } static SV int m_dlclose(void*) { return 0; }
+
+// ---------------------------------------------------------------- first needed by version 1.3.0
+struct Sincos { double s, c; }; struct Sincosf { float s, c; };
+static SV Sincos m_sincos(double x) { return {sin(x), cos(x)}; } static SV Sincosf m_sincosf(float x) { return {sinf(x), cosf(x)}; }
+static SV float m_exp10f(float x) { return powf(10.f, x); } static SV double m_atan(double x) { return atan(x); } static SV float m_atanf(float x) { return atanf(x); }
+static void* g_stderr = &g_stderr;                             // a FILE* that is only ever passed back to vfprintf
+static SV int m_vfprintf(void*, const char* f, SvVa* v) { char b[2048]; int n = m_vsnprintf(b, sizeof b, f, v); if (n > 0) rt_log("stderr: %s", b); return n; }
+static SV int m_fd_check() { return 1; }
+static SV void* m_sem_create(intptr_t n) { return CreateSemaphoreW(nullptr, (LONG)n, LONG_MAX, nullptr); }
+static SV intptr_t m_sem_signal(void* s) { LONG old = 1; ReleaseSemaphore(s, 1, &old); return old == 0; }
+static SV intptr_t m_sem_wait(void* s, u64 t) {                // 0: do not wait, ~0: no limit, otherwise a time in nanoseconds of mach_absolute_time
+  DWORD ms = INFINITE; if (t != ~0ull) { u64 now = m_mach_absolute_time(); ms = t <= now ? 0 : (DWORD)((t - now + 999999) / 1000000); }
+  return WaitForSingleObject(s, ms) == WAIT_OBJECT_0 ? 0 : 49;
+}
+static SV void m_sem_free(void* s) { CloseHandle(s); }
 
 #define E(n, f) {n, (void*)f}
 #define MF(n) {"_" #n, (void*)m_##n}
 const Sym g_libc[] = {
+  E("___sincos_stret", m_sincos), E("___sincosf_stret", m_sincosf), E("___exp10f", m_exp10f), MF(atan), MF(atanf), E("___stderrp", &g_stderr), MF(vfprintf), E("___darwin_check_fd_set_overflow", m_fd_check),
+  E("_dispatch_semaphore_create", m_sem_create), E("_dispatch_semaphore_signal", m_sem_signal), E("_dispatch_semaphore_wait", m_sem_wait), E("_dispatch_release", m_sem_free),
   MF(acos), MF(ceil), MF(cos), MF(exp), MF(floor), MF(log), MF(log10), MF(logb), MF(sin), MF(tan), MF(acosf), MF(ceilf), MF(cosf), MF(exp2f), MF(expf), MF(floorf), MF(log10f), MF(logf), MF(sinf), MF(tanf), MF(atan2), MF(atan2f), MF(fmod), MF(fmodf), MF(pow), MF(powf), MF(hypot), MF(modf), MF(scalbn), MF(difftime), MF(div),
   MF(malloc), MF(calloc), MF(free), MF(realloc), MF(posix_memalign), MF(memcpy), E("_memmove", m_memcpy), MF(memset), E("___bzero", m_bzero), MF(memcmp), MF(memchr), E("___memmove_chk", m_memmove_chk), E("___memset_chk", m_memset_chk), MF(memset_pattern16),
   MF(strchr), MF(strrchr), MF(strcmp), MF(strncmp), MF(strcpy), MF(strncpy), MF(strlcpy), MF(strlen), MF(strstr), MF(strtol), MF(strtoul), MF(atoi), MF(atol), MF(bsearch), E("__DefaultRuneLocale", &g_rune), E("___maskrune", m_maskrune), E("___tolower", m_tolower),

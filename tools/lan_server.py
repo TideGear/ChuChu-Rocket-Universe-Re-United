@@ -138,7 +138,7 @@ class Lobby:
             self.commands = {}
             self.bonuses = {}
             self.recent = []
-            self.blocked_until = 0
+            self.last_bonus = -1
             self.frame = -1
             self.task = asyncio.create_task(self.play())
         if self.state == "scoring" and self.clients.keys() <= self.scores.keys():
@@ -185,7 +185,8 @@ class Lobby:
         # Every simulator sees the pink mouse. Schedule one common roulette
         # on the next unsent frame, never retroactively on the reported one.
         frame = self.frame + 1
-        if target < self.blocked_until or not scores:
+        # A report from before the last roulette is a repeat. A new one is answered even while the last bonus still runs.
+        if target <= self.last_bonus or not scores:
             return
         score = dict(scores).get(team, 0)
         rank = min(3, sum(n > score for _, n in scores))
@@ -203,7 +204,7 @@ class Lobby:
         spin = round(60 * rules[3])
         effect = round(60 * random.uniform(low, high))
         self.end += round((spin + (effect if pause else 0)) * 1000 / 60)
-        self.blocked_until = frame + (spin + effect) // STEPS
+        self.last_bonus = frame
         self.bonuses[frame] = [[team, kind, frame, spin, effect, pause, self.end]]
         print(self.code, "bonus", kind, "team", team, "frame", frame)
 

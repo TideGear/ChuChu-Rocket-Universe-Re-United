@@ -37,6 +37,7 @@ IOS = {
         (0xD18BA8, "entry"),   # ShowGameCenter
         (0xD776C4, "call"),    # SettingsPage.Action_OnBack -> StateMachine.SetState
         (0xE0DEF8, "entry"),   # GameCenterAccessPointWrapper.Awake
+        (0xE38970, "call"),    # GameRuntimeManager.OnGameResult -> MetagameManager.StoreGameResult
     ],
     # (place, original code, new code). SEGA's "Use of Data" page asks about a service that is gone, so Multiplayer opens without it:
     # LegalPlugin.RunLegalFlowCoroutine goes straight to "access granted".

@@ -1,7 +1,7 @@
 """Convert a Unity Shader object from the Metal platform (14) to Direct3D 11 (4)."""
 import struct, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import msl2hlsl as M, dxc, blob as B
+import msl2hlsl as M, dxc, blob as B, blob2020 as N
 _cache = {}; _parsed = {}
 STAGES = ('progVertex', 'progFragment', 'progGeometry', 'progHull', 'progDomain')
 
@@ -28,7 +28,9 @@ def convert_shader(obj):
     if 4 in t['platforms']: return []
     if 14 not in t['platforms']: return ['no Metal programs: ' + name]
     i = t['platforms'].index(14); cb = bytes(t['compressedBlob'])
-    es = B.parse(lz4.block.decompress(cb[t['offsets'][i]:t['offsets'][i] + t['compressedLengths'][i]], uncompressed_size=t['decompressedLengths'][i]))
+    new = isinstance(t['offsets'][i], list)                    # Unity 2020: several segments for each platform
+    if new: es = N.parse_platform_blobs(cb, t['offsets'][i], t['compressedLengths'][i], t['decompressedLengths'][i])
+    else: es = B.parse(lz4.block.decompress(cb[t['offsets'][i]:t['offsets'][i] + t['compressedLengths'][i]], uncompressed_size=t['decompressedLengths'][i]))
     src = [source(e) for e in es]; out = []; made = {}
     for ss in t['m_ParsedForm']['m_SubShaders']:
         for ps in ss['m_Passes']:
@@ -49,14 +51,17 @@ def convert_shader(obj):
                     attr = lambda c: channel(p, c)
                     gs = [(g, p.cbsize.get(g, s + 15 & ~15) if g else s, [q[:6] + (p.moved.get((g, q[0]), q[6]),) for q in pr], st) for g, s, pr, st in e['groups']]
                     bs = [(n, ty, p.srv[n] if ty == 2 else ix, [p.shadow.get(n, ex[0]), ex[1]] if ty == 0 else ex) for n, ty, ix, ex in e['binds']]
-                    out.append(B.pack(dict(e, type=16 if vs else 18, code=code, ch=[(s, attr(c)) for s, c in e['ch']], groups=gs, binds=bs)))
+                    out.append((dict if new else B.pack)(dict(e, type=16 if vs else 18, code=code, ch=[(s, attr(c)) for s, c in e['ch']], groups=gs, binds=bs)))
                 sp['m_BlobIndex'], p = made[bi, lk]; sp['m_GpuProgramType'] = 16 if p.vertex else 18
                 for c in sp['m_Channels']['m_Channels']: c['target'] = channel(p, c['target'])
-                for c in sp['m_ConstantBuffers']:
+                for c in sp.get('m_ConstantBuffers', ()):
                     g = names[c['m_NameIndex']]; c['m_Size'] = p.cbsize.get(g, c['m_Size'] + 15 & ~15)
                     for q in c['m_VectorParams']: q['m_Index'] = p.moved.get((g, names[q['m_NameIndex']]), q['m_Index'])
-                for x in sp['m_TextureParams']: x['m_SamplerIndex'] = p.shadow.get(names[x['m_NameIndex']], x['m_SamplerIndex'])
-                for x in sp['m_BufferParams']: x['m_Index'] = p.srv[names[x['m_NameIndex']]]
+                for x in sp.get('m_TextureParams', ()): x['m_SamplerIndex'] = p.shadow.get(names[x['m_NameIndex']], x['m_SamplerIndex'])
+                for x in sp.get('m_BufferParams', ()): x['m_Index'] = p.srv[names[x['m_NameIndex']]]
+    if new:
+        cb, off, cl, dl = N.build_platform_blobs(out)
+        t.update(platforms=[4], offsets=[off], compressedLengths=[cl], decompressedLengths=[dl], compressedBlob=cb); obj.save_typetree(t); return notes
     b = B.build(out); c = lz4.block.compress(b, mode='high_compression', compression=9, store_size=False)
     t.update(platforms=[4], offsets=[0], compressedLengths=[len(c)], decompressedLengths=[len(b)], compressedBlob=c); obj.save_typetree(t); return notes
 

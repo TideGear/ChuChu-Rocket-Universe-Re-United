@@ -242,19 +242,24 @@ class Multiplayer(unittest.TestCase):
             b.send("BattleReady")
             self.assertEqual(a.wait("BattleStart"), b.wait("BattleStart"))
             for p in (a, b):
+                p.seen = []
                 p.send("BattleClientUpdate", 0, [[p.index, 5, PLACE_ARROW, 40 + p.index, 2, 0], [1 - p.index, 5, PLACE_ARROW, 9, 2, 0]], [])
             a.send("BattleClientUpdate", 0, [], [[0, [[0, 1], [1, 2]], 0]])
-            a.send("BattleClientUpdate", 0, [], [[0, [[0, 1], [1, 2]], 0]])  # blocked: must not emit a second bonus
+            b.send("BattleClientUpdate", 0, [], [[0, [[0, 1], [1, 2]], 0]])  # the same mouse, seen by the other player: no second bonus
+            while not (update := a.wait("BattleServerUpdate"))[3]:
+                pass
+            # Another mouse while that bonus still runs. Without an answer the wheel stays on the screen.
+            for p in (a, b):
+                p.send("BattleClientUpdate", update[0], [], [[1, [[0, 1], [1, 2]], update[0] + 1]])
             seen = []
             for p in (a, b):
-                p.seen = []
                 p.wait("BattleFinish")
                 seen.append([f for n, f in p.seen if n == "BattleServerUpdate"])
             self.assertEqual(seen[0], seen[1])
             self.assertEqual([f[0] for f in seen[0]], list(range(len(seen[0]))))
             self.assertEqual(sorted(c[3] for f in seen[0] for c in f[1]), [40 + a.index, 40 + b.index])
             sent_bonuses = [bon for f in seen[0] for bon in f[3]]
-            self.assertEqual(len(sent_bonuses), 1)                               # the roulette (second blocked)
+            self.assertEqual([bon[0] for bon in sent_bonuses], [0, 1])           # one roulette for each mouse
             valid_bonus_kinds = {bon[0] & 0xffffffff for bon in ruleset(read_definitions(DATA))[1]}
             self.assertGreaterEqual(sent_bonuses[0][1], 0)
             self.assertLessEqual(sent_bonuses[0][1], 0xffffffff)                 # must be 32-bit unsigned, not sign-extended 64-bit

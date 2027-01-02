@@ -30,6 +30,7 @@ PY_OUT = BUILDER / "app/src/main/python/ccr_tools"
 
 PY_TOOL_MODULES = [
     "unity_android.py",
+    "unity_installer.py",
     "recomp_ios_android.py",
     "machlib.py",
     "macho_patch.py",

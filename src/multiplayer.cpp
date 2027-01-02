@@ -743,6 +743,8 @@ struct Team {
   }
 };
 std::map<string, std::shared_ptr<Lobby>> g_rooms;
+std::mutex g_level_mu;
+string g_level;  // mp_play_level
 struct Ticket {
   std::shared_ptr<Lobby> room;
   Clock until;
@@ -837,7 +839,7 @@ struct Lobby {
   std::map<int, std::map<u64, u64>> scores;
   std::map<s64, std::vector<V>> commands, bonuses;
   std::vector<u32> recent;
-  s64 blocked = 0, frame = -1;
+  s64 last_bonus = -1, frame = -1;
   u64 start = 0, end = 0;
   Clock clock = 0;
 
@@ -911,7 +913,11 @@ struct Lobby {
     if (cpus)
       while (players.size() < 4) add(A({}), nullptr);
     auto& l = g_rules.packs[pack];
-    const string& scene = l[round++ % l.size()];
+    string scene = l[round++ % l.size()];
+    if (clients.size() == 1 && !g_dedicated) {
+      std::lock_guard<std::mutex> lock(g_level_mu);
+      if (!g_level.empty()) scene = g_level;
+    }
     rt_log("lobby: %s loading %s", code.c_str(), scene.c_str());
     broadcast("BattleLoad", {S(scene)});
   }
@@ -922,7 +928,7 @@ struct Lobby {
       commands.clear();
       bonuses.clear();
       recent.clear();
-      blocked = 0;
+      last_bonus = -1;
       frame = -1;
       u64 stamp = epoch_ms();
       start = stamp + 3000;
@@ -986,9 +992,11 @@ struct Lobby {
   }
   void activate(u64 team, const std::vector<V>& s, s64 target) {
     s64 f = frame + 1;
-    if (target < blocked || s.empty() || team > 3) {
-      rt_log("lobby: bonus refused (target=%lld blocked=%lld scores=%zu team=%llu)",
-             (long long)target, (long long)blocked, s.size(), (unsigned long long)team);
+    // Every player reports the same pink mouse, so a report from before the last roulette is a repeat. A new one has to be answered
+    // even while the last bonus still runs: the game ends that one early, and without an answer its wheel never stops.
+    if (target <= last_bonus || s.empty() || team > 3) {
+      rt_log("lobby: bonus refused (target=%lld last=%lld scores=%zu team=%llu)",
+             (long long)target, (long long)last_bonus, s.size(), (unsigned long long)team);
       return;
     }
     u64 mine = 0;
@@ -1020,7 +1028,7 @@ struct Lobby {
     u64 spin = (u64)llround(60 * g_rules.spin);
     u64 effect = (u64)llround(60 * std::uniform_real_distribution<double>(b.low, std::max(b.low, b.high))(rng()));
     end += (u64)llround((spin + (b.pause ? effect : 0)) * 1000 / 60.);
-    blocked = f + (s64)(spin + effect) / kSteps;
+    last_bonus = f;
     bonuses[f] = {A({U(team), U(b.kind), U(f), U(spin), U(effect), B(b.pause), U(end)})};
     rt_log("lobby: bonus %d (0x%08x) team %llu frame %lld spin %llu effect %llu",
            (int)b.kind, b.kind, (unsigned long long)team, (long long)f,
@@ -2568,6 +2576,11 @@ std::string mp_accept(const std::string& text) {
     return code;
   }
   return plain;
+}
+
+void mp_play_level(const std::string& level) {
+  std::lock_guard<std::mutex> l(g_level_mu);
+  g_level = level;
 }
 
 bool mp_take_host_left() { return g_host_left.exchange(false); }

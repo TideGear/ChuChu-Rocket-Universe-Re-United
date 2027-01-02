@@ -301,8 +301,8 @@ void draw_pill(Obj pill, bool online) {
       setup_readout(t, "LAN", 18.0f, 30.0f);
     }
     if (Obj t = deep(side, "[Text - RTLTMP] Teams")) {
-      place(t, {{0.5f, 0}, {1, 1}, {0, 0}, {-16, 0}, kMid});
-      setup_readout(t, "ONLINE", 18.0f, 30.0f);
+      place(t, {{0.5f, 0}, {1, 1}, {side == l ? -5.0f : 0.0f, 0}, {-34, 0}, kMid});  // ONLINE is narrower than LAN's half so its last letter clears the round end, and sits left of the middle when no knob is around it
+      setup_readout(t, "ONLINE", 16.0f, 30.0f);
     }
   }
 }
@@ -675,9 +675,15 @@ void decorate(Obj page) {
     // Keep header compact on the left and LAN | ONLINE pill compact beside it with zero overlap.
     if (Obj hhdr_box = deep(area, "[Container] [3. scriptAnim] Header Lobby Code")) {
       V2 hsz{300, 56};
-      V2 hpos{56, -58};
+      V2 hpos{56, -68};
       call(hhdr_box, "set_sizeDelta", {&hsz});
       call(hhdr_box, "set_anchoredPosition", {&hpos});
+      if (hheader) {  // its own text box fills the label and sits left of the middle, against the curve
+        V2 tpos = unbox<V2>(call(hheader, "get_anchoredPosition")), tsz = unbox<V2>(call(hheader, "get_sizeDelta"));
+        tpos.x += 8; tsz.x -= 14;
+        call(hheader, "set_anchoredPosition", {&tpos});
+        call(hheader, "set_sizeDelta", {&tsz});
+      }
     }
     Obj hp = clone(go_of(mode), area);
     if (hp) {

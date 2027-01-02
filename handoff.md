@@ -1,8 +1,10 @@
 # ChuChu Rocket! Universe Re-United: handoff
 
-Last updated 2026-12-27. **ChuChu Rocket! Universe Re-United** is a static recompilation of the Mac version of ChuChu Rocket! Universe. Goal: a build that runs perfectly on the owner's PC (Windows 10, Ryzen 9 7950X, RTX 3060, 3840x2160).
+Last updated 2027-01-02. **ChuChu Rocket! Universe Re-United** is a static recompilation of the Mac version of ChuChu Rocket! Universe. Goal: a build that runs perfectly on the owner's PC (Windows 10, Ryzen 9 7950X, RTX 3060, 3840x2160).
 
 ## Status
+
+**Mac 1.3.0 support is in progress and unreleased.** Read [the checkpoint](#checkpoint-for-the-next-session-2027-01-02) first. The rest of this section describes the released Mac 1.2.1 build.
 
 **The game boots at native 3840x2160 borderless fullscreen (~60 fps), renders across multiple worlds, plays sound, saves, completes multiplayer matches set up inside the game (LAN and online), records achievements, and supports scripted keyboard/mouse and XInput controller play.** Physical hands-on play and multiplayer between two real PCs remain to be tested by the owner: see [Not tested](#not-tested) and [Next steps](#next-steps).
 
@@ -10,7 +12,78 @@ Run `Play.cmd` or `CutLevels.cmd`. The release runtime is installed in `work/gam
 
 First launch: `tools/convert_assets.py` now sets `defaultIsNativeResolution=True`, `defaultScreenWidth=3840`, `defaultScreenHeight=2160`, and `fullscreenMode=1` (`FullScreenWindow`) in `PlayerSettings`. `run.sh`, `start.sh` and `stop.sh` snapshot and restore `HKCU\Software\SEGA\ChuChu Rocket! Universe` so windowed 1280x720 test runs no longer overwrite the saved display resolution. Settings > Graphics Options > Native toggles cleanly between 1920x1080 and native 3840x2160.
 
-## Checkpoint for the next session
+## Checkpoint for the next session (2027-01-02)
+
+**Stopped in the middle of the Mac 1.3.0 work, at the owner's request.** This commit saves that work. It is not ready to release: `VERSION` is still 2026.12.30.3, and the published release does not contain any of it. Older checkpoint notes follow this section. Where they disagree with it, this section is right.
+
+### The goal
+
+Mac 1.3.0 works on Windows, Mac 1.2.1's 271 extra levels can be played in every 1.3.0 version (Windows, Android, iOS), and it is tested and released. Mac 1.2.1 must keep working by itself. Linux and Mac builds still need 1.2.1.
+
+### Owner's decisions
+
+- **Apple Arcade check:** the port ignores it, whichever game files are given. The player's original file stays unmodified. See [DRM](#drm). Do not reopen this.
+- **Unsafe disk images:** always ask before cleaning. "No" leaves the file unchanged. "Yes" must prove that every game file is identical.
+- **Recommended copy:** 1.3.0 where possible, with 1.2.1 added only for the cut levels.
+- **Cut Levels page:** it must look like part of the game. Repaired levels are marked, a short note says they have only the changes needed to run, and SEGA's untouched files are included for people who want to make their own repairs.
+- **Cut Levels button:** on the title screen, not in Settings. Its icon is the game's puzzle piece (`icon_puzzle_mode`) with `bg_rock_1` faintly behind it. Four buttons in one row looked too crowded.
+- **Achievement banners** appear at the bottom right.
+
+### What works (Windows, Mac 1.3.0)
+
+- `setup.sh` and `ReUnited.exe` accept either version and take the newest if there are several. `work/edition.txt` holds the version; `build.sh` turns it into `-DCCR_GAME_130=1`. 1.3.0 was built from a packaged ZIP in about a minute, before the cut-level page was added.
+- Seen in the running game: title, menus, a Story level won, an achievement, a save that survived a restart, a CPU battle at 60 fps, and the UFO roulette after its fix.
+- The Cut Levels page opens from the title screen, lists 272 entries in four tabs (226 puzzles, 29 challenges, 14 battles, 3 bosses) and returns to the title. One puzzle was started from it and left with Quit, which goes to the Story star map.
+- `tools/cut_import.py` adds the 1.2.1 levels to a converted 1.3.0 game and repairs 169 of them. Its test passed.
+- First full load test of the 258 levels that are not battles: 244 ran and 14 failed. In a second run 3 of the 14 ran. The importer was then fixed again for the other 11. **A third run was stopped before it gave any result**, so these 11 are unconfirmed: `atkinson20_lockpick_challenge`, `ja_experiment_0017`, `0018`, `0023`, `0025`, `0069`, `0079`, `lavelleboss1_plane_12x9`, `level41_challenge_plane_12x9_chuchu_frogger`, `twy00_plane12x12_mechanics`, `level57_challenge_plane_12x9_wip_2`.
+
+### Known to be broken or missing in this commit
+
+1. **Packaging list.** `cut_levels_ui.h` (src) and `cut_import` (tools) are missing from `BUILD_FILES` in `tools/launcher.py`. A 1.3.0 build from a ZIP made from this commit will fail, and `tests/test_ci_host.py` should fail too, because it checks that every included file is packaged. Also add `cut_levels_ui.h` to the dependency list in `build.sh`, and `cut_import.py` to `tools/stage_android_builder.py`.
+2. **Setup does not import cut levels.** Nothing in the launcher, `setup.sh`, `tools/build.py` or the Android builder calls `tools/cut_import.py`. It has only been run by hand. `CutLevels.cmd` does not support 1.3.0 yet, although the importer's `Read me.txt` mentions it.
+3. **Title screen layout not seen.** The newest code puts Cut Levels on its own row beneath Multiplayer and leaves SEGA's three buttons where they were. It compiled, but no picture of it exists: the test game was not running when the picture was to be taken, and the reason is unknown. Start there, with `runtime.log` and `player.log`.
+4. **Android and iOS cut-level code has never been compiled.** `rt_ach_ui.cpp` now pulls in `cut_levels_ui.h` through `achievements_ui.cpp`, and `rt_mp_ui.cpp` has its own copies of helper names that moved to `game_ui.h`, so name clashes are likely. The new hook for storing results is also untested there.
+
+### Not tested
+
+- Winning a cut level. `ccr_store_result` should drop the result so that progress does not change.
+- The 14 battles and 3 bosses from the page. Battles go through `mp_play_level`: the page tells the player to open Multiplayer and create a game against CPUs.
+- The `custom/` folder for a player's own versions of levels.
+- Which levels already fail in 1.2.1. Some do, and the release condition is that each level that loads in 1.2.1 also loads in 1.3.0.
+- 1.3.0 with a controller, the Space key, online play, moving saves between 1.2.1 and 1.3.0 (they share a save folder and a registry key), and LAN between 1.3.0 and 1.2.1 or the tablet.
+- Anything from this work on the tablet, or the on-device builder.
+- **The test suites on this commit.** `tests/run.sh`, `test_multiplayer.py` and `test_lan.py` passed earlier, before the last multiplayer and menu changes. `test_native_patchers`, `test_achievements`, `test_ci_host`, `test_update`, `test_long_paths`, `test_build_tools`, `test_image_safety`, `test_cut`, `test_android_relink` and `test_dedicated_server` were not rerun after this work. 1.2.1 was rebuilt with an identical `GameAssembly.dll`, also before the last changes. `tests/run.sh` still expects 1.2.1's counts.
+
+### How the cut levels work in 1.3.0
+
+- **Importer:** `cut_import.py <1.2.1 AssetBundles/osx> <converted 1.3.0 AssetBundles/(osx|ios|android)> [folder]`. The folder receives `original/` (SEGA's files), `custom/` (the player's versions, used instead), `What was changed.txt` and `Read me.txt`. Repairs cover missing rules (42 levels), Moon scenery (104), incomplete pieces (13) and boss links (3), plus other scenery. Bosses use 1.3.0's own boss records.
+- **List:** a catalogue entry `cut_levels` has assets named `cut|<level>` whose path is `<mode digit><r or ->|<title>`. `r` means repaired.
+- **Page:** `src/cut_levels_ui.h`, included by `achievements_ui.cpp` for 1.3.0 only. It uses Settings' spare tvOS screen (state 9). The game rewrites the copied button's label, so it is set again every 30 frames.
+- **Starting a level:** `AppFlow.LoadGame(name, 0)` works while the app is in the menus (`m_currentState` at +0x38 is 4).
+- **Results:** the jump from `OnGameResult` to `StoreGameResult` goes to `ccr_store_result`, which drops results whose level has no map node. Windows site 0x462f46; iOS and Android site 0xE38970.
+- Level entities are in Odin Serializer's binary format.
+
+### Local test tools (`work/v130`, not in Git)
+
+- `b13.sh` builds the 1.3.0 test tree `p13/`. `live.sh start`, `live.sh do "commands" seconds picture` and `live.sh stop` keep one copy open; `stop` puts the window settings in the registry back.
+- `sweep.py <folder> <windows> [list]` loads levels by script and `killsweep.ps1` ends it. `C:/Dev/ccr_sweep/redo.txt` lists the 14 levels to repeat.
+- `sym.py` names 1.3.0 functions, `disa.py <file> <address> <length> x64|arm64` disassembles, `odin.py` reads level data.
+- `C:/Dev/ccr_sweep` was made for these tests and can be deleted at the end. Remove the `ChuChu Rocket Universe_Data` junctions with `rmdir` first, never their targets.
+- `dump_arm64` is the Mac's ARM code. iOS addresses come from `work/dump_ios/dump.cs`.
+
+### Order of work
+
+1. Fix the four points under "Known to be broken or missing", starting with the packaging list.
+2. Rerun the 14 levels, load them all in 1.2.1 for comparison, then test winning, battles, bosses and `custom/`.
+3. Finish the Windows 1.3.0 checks above and add 1.3.0's counts to `tests/run.sh`.
+4. Android: compile, back up the tablet's saves and check the backup, install, load every level, LAN with Windows, then one build with the on-device builder.
+5. iOS: include the levels and run every check possible without Apple hardware.
+6. Update the README, docs and launcher texts. Run every suite, 15 minutes of play on each platform, and a full review of the changes.
+7. Release only when all of that passes: version and tag from that day's date, green CI on that commit, the usual 8 assets, then download and compare them and run setup from the published ZIP.
+
+Limits: never touch the owner's real saves; test on copies of `Original Game Files`; on the tablet, never uninstall the game, clear its data or touch other apps; no game or Unity files, personal details or AI attribution in Git or the release; do not weaken a test to make it pass; say in the release notes that iOS was not run on a device, and anything else untested.
+
+## Older checkpoint (2026-12-27 to 2026-12-30)
 
 **Stopped after the achievement medals (2026-12-27).** Finished since the previous commit (`f2acf5a`, in-game multiplayer): a medal for each of the 37 achievements on the page and in the banner, a banner that hangs from the top edge (multiplayer messages use the same one), and a fix for the last row of the achievements page being cut off. All suites passed on the installed build. The work is on the branch `in-game-multiplayer`, not yet merged into `master`. Nothing is half-done in the code, but the owner has since found two bugs in play (below). The installed release DLLs in `work/game` and `work/cut/work/game` match `build/`. No game, extracted assets, screenshots, converted binaries, private media or save files belong in Git or in the launcher ZIP.
 
@@ -185,12 +258,14 @@ Documented in [docs/controls.md](docs/controls.md) with desktop (Mac/Windows/Lin
 - Unwind info must be version 2; version 1 silently skips catch handlers.
 - The recompiled code has no stack probes, so each thread's stack is committed up front (`rt_prestack`).
 - Vertex outputs and pixel inputs link by register in D3D11 and by name in Metal, so `shaderconv.py` gives both stages of a pass the same `Link` struct.
-- RVA = Mac address + 0x1000. Hard-coded addresses are for Mac 1.2.1 only.
+- RVA = Mac address + 0x1000. Addresses differ between 1.2.1 and 1.3.0: `src/game_addr.h` and `tools/recomp.py` choose them by version.
 - Keep the bundle folder name `osx`; it is a string in the game code.
 
 ## DRM
 
-The Mac build's Apple Arcade subscription check (`DoRegisterAppWithFairPlay` in `FPBundleWrapper`) was already patched out in the supplied `GameAssembly.dylib`: its managed caller at 0x42db40 begins with `ret`. This project removed no protection. That function is carried over as it was, and the Apple plugin is not present on Windows.
+The Mac build's Apple Arcade subscription check (`DoRegisterAppWithFairPlay` in `FPBundleWrapper`) was already patched out in the supplied `GameAssembly.dylib`: its managed caller at 0x42db40 begins with `ret`. That function is carried over as it was, and the Apple plugin is not present on Windows.
+
+The supplied Mac 1.3.0 copy also has one byte changed to turn the check off. **The port ignores the Apple Arcade check whichever game files are given, including an unmodified copy.** The game left Apple Arcade in September 2022, so the check can no longer succeed, and this port is for archival. The player's original file is never changed for this.
 
 ## Repository
 
@@ -198,7 +273,7 @@ Only our own code is committed. `Original Game Files/`, `work/`, `build/` and `g
 
 ## Next steps
 
-First: [Reported by the owner](#reported-by-the-owner-2026-12-27).
+First: the [order of work](#order-of-work) in the checkpoint. The lists below are older and come after it.
 
 ### Multiplayer and ports
 

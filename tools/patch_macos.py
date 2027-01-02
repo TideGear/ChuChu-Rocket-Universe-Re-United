@@ -15,6 +15,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import apple_hooks
+import image_safety
 import macho_patch
 
 MAC_BIN_REL = Path("Contents/MacOS/Chu Chu Rocket Universe")
@@ -31,6 +32,7 @@ def _extract_full_dmg(dmg_path: Path, extract_root: Path) -> Path:
     exe = os.getenv("SEVENZIP", "C:/Program Files/7-Zip/7z.exe")
     if not Path(exe).is_file():
         raise ValueError("Install 7-Zip or set SEVENZIP to the path to 7z.exe.")
+    image_safety.confirm(dmg_path)
     if extract_root.exists():
         shutil.rmtree(extract_root)
     extract_root.mkdir(parents=True, exist_ok=True)

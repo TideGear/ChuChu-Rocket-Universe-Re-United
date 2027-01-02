@@ -26,6 +26,7 @@ void mp_online(bool on);                                                    // l
 MpOnline mp_state();                                                        // Manual: forward port by hand. Blocked: router behind CGNAT/private IP
 std::string mp_invite(const std::string& code);                             // invitation token for this lobby, or "" if no public address
 std::string mp_accept(const std::string& text);                             // parse an invitation or plain 4-letter code; returns lobby code or ""
+void mp_play_level(const std::string& level);                               // battle to play instead of the map pack's, while this player is the only person in the lobby ("" = none)
 bool mp_take_host_left();                                                   // true once when an active remote host drops unexpectedly
 void mp_set_save_dir(const std::string& dir);                               // set save dir & auto-load multiplayer_server.txt
 bool mp_set_server(const std::string& addr);                                // set dedicated server host[:port] ("" = local LAN/P2P) & persist

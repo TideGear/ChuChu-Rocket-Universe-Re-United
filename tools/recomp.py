@@ -50,7 +50,7 @@ def codes(enc):
         if fo: c.append((2 | (2 * fo - 1) << 4) << 8)
         c.append((0 | 5 << 4) << 8)
         return c, 5 | fo << 4
-    if mode == 4: return [(2 | 0 << 4) << 8], 0             # __clang_call_terminate: push rax
+    if mode == 4 or enc & 0x0fffffff == 0x02020000: return [(2 | 0 << 4) << 8], 0    # __clang_call_terminate: push rax, or one slot without a frame pointer
     raise ValueError(hex(enc))
 XD_HANDLER = None
 cache = {}
@@ -116,37 +116,64 @@ while len(ccr) % 16: ccr.append(0xCC)
 entry = len(ccr); ccr.extend(b'\x4C\x8D\x0D' + b'\0' * 4 + b'\xFF\x25' + b'\0' * 4)
 while len(ccr) % 16: ccr.append(0xCC)
 pers = len(ccr); ccr.extend(b'\xFF\x25' + b'\0' * 4)
-# Route the HLSelectable/HLInputModule selection hooks and UI hooks through
-# CcrRuntime.dll. Each site is a 5-byte call (E8) or
-# post-epilogue tail-jump (E9), so .pdata unwind ranges remain unchanged.
-HOOKS = [
-    (0x4983db, 0xe9, 0x77f590, b'ccr_is_object_selected'),
-    (0x4904bc, 0xe9, 0x491170, b'ccr_selectable_pointer_enter'),
-    (0x49046a, 0xe8, 0x491170, b'ccr_selectable_pointer_enter'),
-    (0x49053c, 0xe9, 0x491170, b'ccr_selectable_pointer_exit'),
-    (0x4904f4, 0xe8, 0x491170, b'ccr_selectable_pointer_exit'),
-    (0x49051e, 0xe9, 0x491170, b'ccr_selectable_pointer_exit'),
-    (0x77f474, 0xe9, 0x75ed20, b'ccr_set_selected_object'),
-    (0x7615fe, 0xe9, 0x75ed20, b'ccr_set_selected_object'),   # pages choosing their first button
-    (0x77f83c, 0xe8, 0x780e10, b'ccr_process_mouse_event'),
-    (0x2c77d1, 0xe9, 0xb2cbe0, b'ccr_settings_back'),
-    (0x2db22f, 0xe8, 0x2db5b0, b'ccr_lobby_show'),
-    (0x2df861, 0xe9, 0x781590, b'ccr_lobby_share'),
-]
-# SEGA's "Use of Data" page asks about a service that is gone, so Multiplayer opens without it:
-# LegalPlugin.RunLegalFlowCoroutine jumps to "access granted" (0x334bbf).
-if mem[0x334be5:0x334be7] != b'\x4c\x8d': raise ValueError("Unrecognized code in LegalPlugin.RunLegalFlowCoroutine")
-mem[0x334be5:0x334be7] = b'\xeb\xd8'
-# While starting, the game copies iCloud's values over the ones it is about to save. There is no iCloud here, so they are blank and
-# the save lost its story progress until the next save. Cloud.ModifySaveHandler now skips the copy and keeps the local values.
-if mem[0x60af94:0x60af9d] != b'\x49\x83\xc6\x10\x49\x89\x1e\xb0\x01': raise ValueError("Unrecognized code in Cloud.ModifySaveHandler")
-mem[0x60af94:0x60af96] = b'\xeb\x0b'
+# Route the HLSelectable/HLInputModule selection hooks and UI hooks through CcrRuntime.dll. Each site is a 5-byte call (E8) or
+# post-epilogue tail-jump (E9), so .pdata unwind ranges remain unchanged. "entry" replaces a whole function from its first instruction.
+# PATCHES are (place, original bytes, new bytes).
+#  - SEGA's "Use of Data" page asks about a service that is gone, so Multiplayer opens without it: LegalPlugin.RunLegalFlowCoroutine
+#    jumps to "access granted".
+#  - While starting, 1.2.1 copies iCloud's values over the ones it is about to save. There is no iCloud here, so they are blank and the
+#    save lost its story progress until the next save. Cloud.ModifySaveHandler now skips the copy and keeps the local values. 1.3.0 skips
+#    blank values itself.
+GAMES = {
+    "1.2.1": ([
+        (0x4983db, 0xe9, 0x77f590, b'ccr_is_object_selected'),
+        (0x4904bc, 0xe9, 0x491170, b'ccr_selectable_pointer_enter'),
+        (0x49046a, 0xe8, 0x491170, b'ccr_selectable_pointer_enter'),
+        (0x49053c, 0xe9, 0x491170, b'ccr_selectable_pointer_exit'),
+        (0x4904f4, 0xe8, 0x491170, b'ccr_selectable_pointer_exit'),
+        (0x49051e, 0xe9, 0x491170, b'ccr_selectable_pointer_exit'),
+        (0x77f474, 0xe9, 0x75ed20, b'ccr_set_selected_object'),
+        (0x7615fe, 0xe9, 0x75ed20, b'ccr_set_selected_object'),   # pages choosing their first button
+        (0x77f83c, 0xe8, 0x780e10, b'ccr_process_mouse_event'),
+        (0x2c77d1, 0xe9, 0xb2cbe0, b'ccr_settings_back'),
+        (0x2db22f, 0xe8, 0x2db5b0, b'ccr_lobby_show'),
+        (0x2df861, 0xe9, 0x781590, b'ccr_lobby_share'),
+    ], [
+        (0x334be5, b'\x4c\x8d', b'\xeb\xd8'),                                             # LegalPlugin.RunLegalFlowCoroutine
+        (0x60af94, b'\x49\x83\xc6\x10\x49\x89\x1e\xb0\x01', b'\xeb\x0b'),             # Cloud.ModifySaveHandler
+    ]),
+    "1.3.0": ([
+        (0x684915, 0xe9, 0x726e90, b'ccr_is_object_selected'),
+        (0x67c10c, 0xe9, 0x67d7d0, b'ccr_selectable_pointer_enter'),
+        (0x67c0bb, 0xe8, 0x67d7d0, b'ccr_selectable_pointer_enter'),
+        (0x67c18c, 0xe9, 0x67d7d0, b'ccr_selectable_pointer_exit'),
+        (0x67c144, 0xe8, 0x67d7d0, b'ccr_selectable_pointer_exit'),
+        (0x67c16e, 0xe9, 0x67d7d0, b'ccr_selectable_pointer_exit'),
+        (0x726d67, 0xe9, 0x69d750, b'ccr_set_selected_object'),
+        (0x6abfa9, 0xe9, 0x69d750, b'ccr_set_selected_object'),
+        (0x7270d4, 0xe8, 0x7285c0, b'ccr_process_mouse_event'),
+        (0x4092b7, 0xe9, 0x9eaf80, b'ccr_settings_back'),
+        (0x6210d4, 0xe8, 0x822c30, b'ccr_lobby_show'),
+        (0x625294, 0xe9, 0x5e3fb0, b'ccr_lobby_share'),
+        (0x462f46, 0xe9, 0x2bc420, b'ccr_store_result'),          # GameRuntimeManager.OnGameResult -> MetagameManager.StoreGameResult
+        (0x36ad40, "entry", None, b'ccr_hide_game_center'),       # GameCenterAccessPointWrapper.Awake
+    ], [
+        (0x262931, b'\x48\x8b\x70\x28', b'\xb0\x01\xeb\x31'),                           # LegalPlugin.RunLegalFlowCoroutine
+    ]),
+}
+HOOKS, PATCHES = GAMES[sys.argv[3] if len(sys.argv) > 3 else "1.2.1"]
+for site, old, new in PATCHES:
+    if mem[site:site + len(old)] != old: raise ValueError(f"Unrecognized code at {site:#x}")
+    mem[site:site + len(new)] = new
 hook_thunks = []
 hook_sym_index = {}
 unique_hook_syms = []
 for site, op, expected_tgt, sym_name in HOOKS:
     actual_tgt = site + 5 + struct.unpack_from('<i', mem, site + 1)[0]
-    if mem[site] != op or actual_tgt != expected_tgt:
+    if op == "entry":
+        if site not in valid_calls: raise ValueError(f"{site:#x} is not the start of a function")
+        mem[site] = 0xe9
+    elif mem[site] != op or actual_tgt != expected_tgt:
         raise ValueError(f"Unrecognized hook site {hex(site)} for {sym_name.decode()}: op={hex(mem[site])} tgt={hex(actual_tgt)}")
     if sym_name not in hook_sym_index:
         hook_sym_index[sym_name] = len(unique_hook_syms)

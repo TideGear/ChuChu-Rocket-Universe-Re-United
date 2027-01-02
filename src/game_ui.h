@@ -10,9 +10,7 @@ inline void* img_export(const char* name) { return rt_img_export(name); }
 #else
 #include "rt.h"
 #endif
-#ifdef __aarch64__
-#define CCR_GAME_130 1                                     // iOS 1.3.0 (iPhone, iPad, Android). Otherwise Mac 1.2.1 (Mac, Windows)
-#endif
+#include "game_addr.h"
 #include "achievements.h"
 #include <initializer_list>
 #include <map>
@@ -100,7 +98,7 @@ Obj sprite(const char* name) {
   static std::map<std::string, Held> cache; Held& h = cache[name]; if (Obj o = h.get()) return o;
   Obj r = nullptr; std::string file = std::string("/") + name + ".png";
   each_loaded("UnityEngine", "AssetBundle", [&](Obj b) {
-    if (name_of(b).find("sprites") == std::string::npos) return false;
+    if (std::string n = name_of(b); n.find("sprites") == std::string::npos && n != "ui/gui_assets") return false;
     Obj names = call(b, "GetAllAssetNames");
     for (u64 i = 0, n = names ? *(u64*)(names + 0x18) : 0; i < n && !r; i++) {
       Obj s = ((Obj*)(names + 0x20))[i]; std::string p = utf8(s);
@@ -151,8 +149,36 @@ Obj text(Obj p, Rt r, const Style& s, float size, float least, Align al, bool wr
   show(go, true); return t;
 }
 Style style_of(Obj text) { Obj c = call(text, "get_color"); return {call(text, "get_font"), call(text, "get_fontSharedMaterial"), unbox<Col>(c, {1, 1, 1, 1})}; }
+
+// ---------------------------------------------------------------- copies of the game's own buttons
+void* class_of(Obj o) { return *(void**)o; }
+Obj deep(Obj t, const char* name) {                           // a descendant by name, the first in hierarchy order
+  for (int i = 0, n = unbox<int>(call(t, "get_childCount")); i < n; i++) { Obj c = call(t, "GetChild", {&i}); if (name_of(c) == name) return c; if (Obj r = deep(c, name)) return r; } return nullptr;
+}
+// The originals' scripts start the entry animations, hide things by platform and gate them by page state. Clones run without them.
+void strip(Obj go, std::string_view also_keep = "") {
+  static auto cname = api<SV const char* (*)(void*)>("_il2cpp_class_get_name"); u8 no = 0, yes = 1; Obj a = call(go, "GetComponentsInternal", {type_of("UnityEngine", "MonoBehaviour"), &no, &no, &yes, &no, nullptr});
+  for (u64 i = 0, n = a ? *(u64*)(a + 0x18) : 0; i < n; i++) {
+    Obj c = ((Obj*)(a + 0x20))[i]; if (!alive(c)) continue; std::string_view k = cname(class_of(c));
+    if (k != "HLButton" && k != "Image" && k != "Touchable" && k != "AudioTrigger" && k != "RTLTextMeshPro" && k != "TextMeshProUGUI" && k != "TMP_SubMeshUI" && k != also_keep)
+      scall("UnityEngine", "Object", "DestroyImmediate(UnityEngine.Object)", {c});
+  }
+}
+void label(Obj text_tr, const std::string& s) {
+  Obj go = go_of(text_tr), l = component(go, "Hardlight.Localisation", "LocalisedUIString"), t = component(go, "RTLTMPro", "RTLTextMeshPro"); u8 off = 0; if (l) call(l, "set_enabled", {&off}); if (t) call(t, "set_text", {str(s)});
+}
+// Give a cloned button its own click action. A delegate is made for a real instance method, then pointed at native code.
+void on_click(Obj page, const char* any, Obj button, SV void (*fn)(Obj, void*)) {   // any: some method of the page without parameters
+  static auto mk = api<SV Obj (*)(void*)>("_il2cpp_object_new"); static void* action = find_il2cpp_class("UnityEngine.Events", "UnityAction");
+  void* m = method(class_of(page), any, 0); void* ev = class_of(call(button, "get_OnClick")); Obj e = mk(ev), a = mk(action); invoke(ev, e, ".ctor", {}); invoke(action, a, ".ctor", {page, &m}); *(void**)(a + 0x10) = (void*)fn;
+  call(e, "AddListener", {a}); call(button, "set_OnClick", {e});
+  u8 yes = 1; call(button, "set_Interactable", {&yes});
+}
+Obj button_in(Obj t) { return component(go_of(t), "Hardlight.UI", "HLButton"); }
+void link(Obj a, int dir, Obj b) { if (!a || !b) return; ((Obj*)(a + 0x30))[dir] = b; }  // HLNavigation: up, down, left, right
+enum { Up, Down, LeftOf, RightOf };
 } // namespace
 
-// A panel that slides in at the top right. Heading, right and body may be a string id or fixed text. Main thread or any other.
+// A panel that rises at the bottom right. Heading, right and body may be a string id or fixed text. Main thread or any other.
 struct UiText { int32_t id = 0; std::string text; };
 void ui_banner(UiText heading, std::string corner, UiText title, UiText body, const char* icon);

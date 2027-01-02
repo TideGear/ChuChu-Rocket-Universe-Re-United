@@ -264,7 +264,7 @@ static const Handler kHooked[] = {                             // tools/apple_ho
     H(0xD16508, h_no),             H(0xD16550, acct_nick), H(0xD16604, acct_load_names),
     H(0xD168CC, h_yes),            H(0xD168D8, ach_get_progress), H(0xD16AF0, acct_report_ach),
     H(0xD18BA8, gc_dashboard),     H(0xD776C4, ccr_settings_back),
-    H(0xE0DEF8, ccr_hide_game_center)};
+    H(0xE0DEF8, ccr_hide_game_center), H(0xE38970, ccr_store_result)};
 static const Handler kPointers[] = {                           // where the game caches the engine functions it has looked up
     H(0x200DFC0, h_auth),          // GameCenterPlatform.Authenticate
     H(0x200DF68, h_yes),           // GetAuthenticated

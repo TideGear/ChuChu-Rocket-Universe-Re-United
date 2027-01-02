@@ -22,7 +22,11 @@ Sec = collections.namedtuple('Sec', 'name seg va size off flags')
 
 class Image:
     def __init__(self, path):
-        self.raw = raw = open(path, 'rb').read()
+        raw = open(path, 'rb').read()
+        if raw[:4] == b'\xca\xfe\xba\xbe':                     # a universal file: take its Intel part
+            arch = [struct.unpack_from('>5I', raw, 8 + 20 * i) for i in range(struct.unpack_from('>I', raw, 4)[0])]
+            raw = next(raw[off:off + size] for cpu, _, off, size, _ in arch if cpu == 0x1000007)
+        self.raw = raw
         assert raw[:4] == b'\xcf\xfa\xed\xfe'
         ncmds = struct.unpack_from('<I', raw, 16)[0]
         p = 32; self.segs = []; self.secs = []; self.cmds = {}
@@ -139,3 +143,8 @@ class Image:
         self.unwind_end = idx[-1][0]
         self.personalities = struct.unpack_from('<%dI' % pc, b, po)
         return [(f, e, lsda.get(f, 0)) for f, e in out]
+
+
+if __name__ == "__main__":  # machlib.py in out : the Intel part of a universal file, or a copy of a file that is not one
+    import sys
+    with open(sys.argv[2], "wb") as f: f.write(Image(sys.argv[1]).raw)

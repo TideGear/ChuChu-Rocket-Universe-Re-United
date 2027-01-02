@@ -4,6 +4,29 @@
 
 Re-United is built from the Mac version. Both editions can supply multiplayer rules and tile graphs. See the [platform roadmap](roadmap.md).
 
+## Mac 1.3.0
+
+**The Windows build can use Mac 1.3.0. This is still in development and not in a release yet.** The Linux and Mac builds still need Mac 1.2.1.
+
+- It is the iOS 1.3.0 game for the Mac: Unity 2020.3.12f1, Intel and Apple Silicon code. All game data in the 218 level files, the 17 language files and the multiplayer rules are identical to iOS 1.3.0.
+- It has the save slots and the nine startup logo videos. Where this page calls something "iOS only", it can also mean "new in 1.3.0".
+- It does not have the 271 extra levels of Mac 1.2.1.
+- Its textures use desktop formats.
+
+## Safety of the tested copies
+
+All three were checked on 2027-01-01 for dangers to Windows, Mac, Linux, Android and iOS: every file was searched for hidden programs, scripts, installers and profiles, every program for added libraries, and Windows Defender scanned them.
+
+| Copy | Result |
+|---|---|
+| Mac 1.3.0 `.dmg` | **One harmful script** beside the app, with a Chinese name meaning "repair software damage". It asks for the administrator password and turns off Gatekeeper for the whole Mac. `tools/image_safety.py` finds it, asks, and replaces it. Nothing else harmful was found. |
+| Mac 1.2.1 `.dmg` | Nothing harmful found. |
+| iOS 1.3.0 `.ipa` | Nothing harmful found. SEGA's signature was replaced, so its code cannot be proven original. |
+
+In both Mac copies, one byte was changed to turn off the Apple Arcade check. With that byte put back, the page it is in matches SEGA's signature again, and every other page of code matches as it is. Four pages of data in 1.2.1 also differ. They hold no code. The small program that starts the game is unsigned in 1.3.0 and comes from another Unity game in 1.2.1. It only starts Unity.
+
+This port ignores the Apple Arcade check whichever copy you give it, including an unmodified one. The game left Apple Arcade in September 2022, so the check can no longer succeed. Your original file is not changed for this.
+
 ## How it was compared
 
 File names, asset names, sizes, some raw asset data, and the text and code names in the IL2CPP metadata. Images were not viewed, sounds were not listened to, and code was not disassembled for this comparison.

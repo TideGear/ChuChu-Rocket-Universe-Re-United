@@ -13,7 +13,6 @@ bool g_decorate, g_join_online, g_join_typing, g_join_dirty = true, g_server_dir
 MpOnline g_shown;
 std::string g_guest_invite_shown, g_guest_typed, g_server_shown, g_name_shown, g_host_text_shown;
 
-void* class_of(Obj o) { return *(void**)o; }
 std::string managed(Obj s) { return s ? rt_utf8(std::wstring((wchar_t*)(s + 0x14), *(int*)(s + 0x10)).c_str()) : ""; }
 bool flag(Obj page, u32 field) { Obj b = page ? *(Obj*)(page + field) : nullptr; return b && unbox<u8>(call(b, "get_Value")); }
 bool online(MpOnline s) { return s == MpOnline::Opening || s == MpOnline::Ready || s == MpOnline::Manual; }
@@ -25,22 +24,7 @@ std::string format_invite_two_lines(const std::string& inv) {
   return inv;
 }
 
-Obj deep(Obj t, const char* name) {                           // a descendant by name, the first in hierarchy order
-  for (int i = 0, n = unbox<int>(call(t, "get_childCount")); i < n; i++) { Obj c = call(t, "GetChild", {&i}); if (name_of(c) == name) return c; if (Obj r = deep(c, name)) return r; } return nullptr;
-}
 Obj must(Obj t, const char* name) { Obj r = t ? deep(t, name) : nullptr; if (!r) rt_log("multiplayer: \"%s\" was not found", name); return r; }
-// The originals' scripts start the entry animations, hide things by platform and gate them by page state. Clones run without them.
-void strip(Obj go) {
-  static auto cname = api<SV const char* (*)(void*)>("_il2cpp_class_get_name"); u8 no = 0, yes = 1; Obj a = call(go, "GetComponentsInternal", {type_of("UnityEngine", "MonoBehaviour"), &no, &no, &yes, &no, nullptr});
-  for (u64 i = 0, n = a ? *(u64*)(a + 0x18) : 0; i < n; i++) {
-    Obj c = ((Obj*)(a + 0x20))[i]; if (!alive(c)) continue; std::string_view k = cname(class_of(c));
-    if (k != "HLButton" && k != "Image" && k != "Touchable" && k != "AudioTrigger" && k != "RTLTextMeshPro" && k != "TextMeshProUGUI" && k != "TMP_SubMeshUI")
-      scall("UnityEngine", "Object", "DestroyImmediate(UnityEngine.Object)", {c});
-  }
-}
-void label(Obj text_tr, const std::string& s) {
-  Obj go = go_of(text_tr), l = component(go, "Hardlight.Localisation", "LocalisedUIString"), t = component(go, "RTLTMPro", "RTLTextMeshPro"); u8 off = 0; if (l) call(l, "set_enabled", {&off}); if (t) call(t, "set_text", {str(s)});
-}
 void setup_readout(Obj text_tr, const std::string& s, float min_sz = 16.f, float max_sz = 30.f) {
   if (!alive(text_tr)) return; Obj go = go_of(text_tr), l = component(go, "Hardlight.Localisation", "LocalisedUIString"), t = component(go, "RTLTMPro", "RTLTextMeshPro"); u8 off = 0, on = 1; int center = Center;
   if (l) call(l, "set_enabled", {&off}); if (!t) return;
@@ -59,17 +43,7 @@ void make_single_readout_box(Obj box, bool is_button) {
 }
 Obj readout_text_in(Obj box) { if (!alive(box)) return nullptr; Obj t = deep(box, "[Text - RTLTMP] Digit 1"); return t ? t : deep(box, "Digit 1"); }
 
-// Give a cloned button its own click action. A delegate is made for a real instance method, then pointed at native code.
-void on_click(Obj button, SV void (*fn)(Obj, void*)) {
-  static auto mk = api<SV Obj (*)(void*)>("_il2cpp_object_new"); static void* action = find_il2cpp_class("UnityEngine.Events", "UnityAction");
-  Obj page = g_lobby.get(); void* m = method(class_of(page), "Action_ShareLobby", 0); void* ev = class_of(call(button, "get_OnClick")); Obj e = mk(ev), a = mk(action); invoke(ev, e, ".ctor", {}); invoke(action, a, ".ctor", {page, &m}); *(void**)(a + 0x10) = (void*)fn;
-  call(e, "AddListener", {a}); call(button, "set_OnClick", {e});
-  u8 yes = 1; call(button, "set_Interactable", {&yes});
-}
-Obj button_in(Obj t) { return component(go_of(t), "Hardlight.UI", "HLButton"); }
-void link(Obj a, int dir, Obj b) { if (!a || !b) return; ((Obj*)(a + 0x30))[dir] = b; }  // HLNavigation: up, down, left, right
-enum { Up, Down, LeftOf, RightOf };
-
+void on_click(Obj button, SV void (*fn)(Obj, void*)) { on_click(g_lobby.get(), "Action_ShareLobby", button, fn); }
 bool to_clipboard(const std::string& s) {
   int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0); if (!OpenClipboard(nullptr)) return false; EmptyClipboard(); HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, n * 2); bool ok = h;
   if (h) { MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, (wchar_t*)GlobalLock(h), n); GlobalUnlock(h); ok = SetClipboardData(CF_UNICODETEXT, h); if (!ok) GlobalFree(h); } CloseClipboard(); return ok;
@@ -186,7 +160,7 @@ void draw_pill(Obj pill, bool is_on) {                       // the original has
   Obj l = must(pill, "[Image] Toggle Free For All"), r = must(pill, "[Image] Toggle Teams"); if (!l || !r) return; show(go_of(l), !is_on); show(go_of(r), is_on);
   for (Obj side : {l, r}) {
     if (Obj t = deep(side, "[Text - RTLTMP] Free For All")) { place(t, {{0, 0}, {.5f, 1}, {0, 0}, {-24, 0}, kMid}); label(t, "LAN"); }
-    if (Obj t = deep(side, "[Text - RTLTMP] Teams")) { place(t, {{.5f, 0}, {1, 1}, {0, 0}, {-24, 0}, kMid}); label(t, "ONLINE"); }
+    if (Obj t = deep(side, "[Text - RTLTMP] Teams")) { place(t, {{.5f, 0}, {1, 1}, {side == l ? -5.f : 0, 0}, {-34, 0}, kMid}); label(t, "ONLINE"); }  // ONLINE is narrower than LAN's half so its last letter clears the round end, and sits left of the middle when no knob is around it
   }
 }
 void decorate(Obj page) {
@@ -243,10 +217,12 @@ void decorate(Obj page) {
   // Host: LAN | ONLINE switch beside Share Game, Share button restored, and Online Invite readout replacing the 4-letter boxes when ONLINE.
   Obj area = must(root, "[Container] [AB] Lobby Code"), share = must(root, "[Button] Share Code"), digits = area ? must(area, "[Container] Digits") : nullptr, cpu = must(root, "[Button] CPU Toggle"), left = must(root, "[Button] Left Map Pack"), right = must(root, "[Button] Right Map Pack"), header = area ? deep(area, "[Text - RTLTMP] Share Game") : nullptr;
   if (area && mode && share && digits && cpu) {
-    if (Obj hhdr_box = deep(area, "[Container] [3. scriptAnim] Header Lobby Code")) { V2 hsz{300, 56}, hpos{56, -58}; call(hhdr_box, "set_sizeDelta", {&hsz}); call(hhdr_box, "set_anchoredPosition", {&hpos}); }
+    if (Obj hhdr_box = deep(area, "[Container] [3. scriptAnim] Header Lobby Code")) { V2 hsz{300, 56}, hpos{56, -68}; call(hhdr_box, "set_sizeDelta", {&hsz}); call(hhdr_box, "set_anchoredPosition", {&hpos}); }
     Obj p = clone(go_of(mode), area); strip(go_of(p)); place(p, {{0, 1}, {0, 1}, {510, -96}, {280, 52}, kMid}); show(go_of(p), true); Obj hb = button_in(must(p, "[Button] Mode Toggle")); on_click(hb, clicked_pill); g_pill.set(p); draw_pill(p, online(g_shown));
     Obj hob = clone(go_of(digits), call(digits, "get_parent")); strip(go_of(hob)); int zero = 0; call(hob, "SetSiblingIndex", {&zero}); V2 d{321, -84}; call(hob, "set_anchoredPosition", {&d}); make_single_readout_box(hob, false); show(go_of(hob), false); g_host_online_box.set(hob);
-    strip(go_of(share)); g_share.set(share); strip(go_of(digits)); call(digits, "set_anchoredPosition", {&d}); g_host_digits.set(digits); if (header) g_host_header.set(header);
+    strip(go_of(share)); g_share.set(share); strip(go_of(digits)); call(digits, "set_anchoredPosition", {&d}); g_host_digits.set(digits); if (header) {  // its own text box fills the label and sits left of the middle, against the curve
+      g_host_header.set(header); V2 hp = unbox<V2>(call(header, "get_anchoredPosition")), hs = unbox<V2>(call(header, "get_sizeDelta")); hp.x += 8; hs.x -= 14; call(header, "set_anchoredPosition", {&hp}); call(header, "set_sizeDelta", {&hs});
+    }
     Obj sb = button_in(share), cb = button_in(cpu);
     link(hb, Up, nullptr); link(hb, Down, sb); link(hb, RightOf, cb); link(cb, LeftOf, hb); link(sb, Up, hb); link(sb, RightOf, cb); if (left && right) { link(sb, Down, button_in(right)); link(button_in(left), Up, sb); link(button_in(right), Up, sb); }
   }
@@ -255,7 +231,7 @@ void decorate(Obj page) {
 
 // GameLobby.OnShow calls LobbyBase.OnShow first.
 extern "C" __declspec(dllexport) SV void ccr_lobby_show(Obj page, void* parameters, void* m) {
-  game<SV void (*)(Obj, void*, void*)>(0x2db5b0)(page, parameters, m); if (getenv("CCR_LAN")) return; g_lobby.set(page); g_decorate = true;
+  game<SV void (*)(Obj, void*, void*)>(at::LobbyBaseOnShow)(page, parameters, m); if (getenv("CCR_LAN")) return; g_lobby.set(page); g_decorate = true;
 }
 // The end of GameLobby.Action_ShareLobby: the phone's share sheet. m_text already holds the translated message with the code.
 extern "C" __declspec(dllexport) SV void ccr_lobby_share(Obj sheet, int, void*) {

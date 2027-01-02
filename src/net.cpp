@@ -7,7 +7,7 @@
 #include <vector>
 #include <string_view>
 
-// Change just the gatekeeper URL in the private mapping of IL2CPP v24 global-metadata.dat, before any literal is interned. Never edit the file.
+// Change just the gatekeeper URL in the private mapping of global-metadata.dat (IL2CPP v24 or v27, whose literal tables are alike), before any literal is interned. Never edit the file.
 // It normally leads to multiplayer.cpp in this process. CCR_LAN names the address of a separate tools/lan_server.py, used by the cut-level previews.
 static const std::string& localHost() {
   static const std::string host = [] {
@@ -18,7 +18,7 @@ static const std::string& localHost() {
 }
 void net_local_metadata(char* data, size_t size) {
   auto* header = (u32*)data;
-  if (size < 24 || header[0] != 0xfab11baf || header[1] != 24 || localHost().empty()) return;
+  if (size < 24 || header[0] != 0xfab11baf || (header[1] != 24 && header[1] != 27) || localHost().empty()) return;
   size_t table = header[2], bytes = header[3], strings = header[4], length = header[5];
   if (table < 24 || table % 4 || bytes % 8 || table + bytes > strings || strings + length > size) return;
   constexpr std::string_view gate = "https://gatekeeper.hardlightgames.com";

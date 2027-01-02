@@ -65,6 +65,7 @@ void rt_ach_open();
 void rt_ach_tick();
 extern "C" void ccr_settings_back(void* machine, int state, int force, void* a, void* b, void* method);
 extern "C" void ccr_hide_game_center(uint8_t* wrapper, void* method);
+extern "C" void ccr_store_result(uint8_t* manager, uint8_t* result, void* method);
 extern void* g_canvas_set_mode;
 
 void rt_set_locale(const char* lang, const char* country);

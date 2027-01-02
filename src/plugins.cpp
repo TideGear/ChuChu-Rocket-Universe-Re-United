@@ -6,6 +6,7 @@
 // the Settings > Achievements viewer.
 #include "rt.h"
 #include "achievements.h"
+#include "game_addr.h"
 #include <string_view>
 #include <map>
 #include <mutex>
@@ -21,7 +22,11 @@ static SV void core_init(const char*) {}
 static SV char* core_locale() { return dup(rt_lang() + "_" + rt_country()); }
 static SV char* core_lang() { return dup(rt_lang() + "-" + rt_country()); }
 static SV char* core_country() { return dup(rt_country()); }
-static SV char* core_client() { return dup("1419288110"); }   // CFBundleVersion
+#ifdef CCR_GAME_130
+static SV char* core_client() { return dup("1421343120"); }   // CFBundleVersion
+#else
+static SV char* core_client() { return dup("1419288110"); }
+#endif
 
 // ---------------------------------------------------------------- iCloud key-value store: same semantics as a Mac without an iCloud account (values last for the session)
 static std::map<std::string, std::string> g_kv; static std::mutex g_kvm;
@@ -32,6 +37,8 @@ static SV char* cl_gs(const char* k) { return dup(kv(k)); } static SV void cl_ss
 static SV float cl_gf(const char* k) { return strtof(kv(k).c_str(), nullptr); } static SV void cl_sf(float v, const char* k) { char b[40]; snprintf(b, 40, "%.9g", v); kvs(k, b); }
 static SV int cl_gi(const char* k) { return atoi(kv(k).c_str()); } static SV void cl_si(int v, const char* k) { kvs(k, std::to_string(v)); }
 static SV int cl_gb(const char* k) { return atoi(kv(k).c_str()) != 0; } static SV void cl_sb(int v, const char* k) { kvs(k, (v & 0xff) ? "1" : "0"); }
+static SV void cl_remove(const char* k) { std::lock_guard<std::mutex> l(g_kvm); g_kv.erase(k ? k : ""); }
+static SV char* cl_keys(const char* separator) { std::lock_guard<std::mutex> l(g_kvm); std::string all; for (auto& [k, v] : g_kv) { if (!all.empty()) all += separator ? separator : ","; all += k; } return dup(all); }
 
 // ---------------------------------------------------------------- Game Center (local achievements & player names; iCloud stays off)
 using AcctCb = SV void (*)(const char*, const char*, const char*);
@@ -112,7 +119,7 @@ static SV void gc_names(const char* ids_csv) {
 static SV char* gc_account_id() { return dup("T:" + player_display_name()); }
 static SV void gc_page() { ach_ui_open(); }
 static SV void gc_report(const char* id, float progress) { ach_report(id, (double)progress); }
-static SV u8 e_false() { return 0; } static SV u8 e_true() { return 1; } static SV void e_void() {} static SV void* e_null() { return nullptr; }
+static SV u8 e_false() { return 0; } static SV u8 e_true() { return 1; } static SV void e_void() {} static SV float e_zero() { return 0; } static SV void* e_null() { return nullptr; }
 static SV void* gc_user_id() {
   using StrNew = SV void* (*)(const char*);
   return reinterpret_cast<StrNew>(img_export("_il2cpp_string_new"))(("T:" + player_display_name()).c_str());
@@ -124,7 +131,7 @@ static SV void* gc_user_name() {
 }
 static SV void e_auth() {
   ach_init_load();
-  ((SV void (*)(int, void*, void*))(g_img + g_hdr->machHeader + 0x12d1530))(1, nullptr, nullptr); // AuthenticateCallbackWrapper: signed in locally
+  ((SV void (*)(int, void*, void*))(g_img + g_hdr->machHeader + at::AuthenticateCallback))(1, nullptr, nullptr); // AuthenticateCallbackWrapper: signed in locally
 }
 static SV void gc_load_achievements(void* callback) {
   ach_init_load();
@@ -156,7 +163,7 @@ struct Extra { const char* name; void* fn; };
 static const Extra g_extra[] = {
   {GC "GameCenterPlatform::Authenticate", (void*)e_auth}, {GC "GameCenterPlatform::GetAuthenticated", (void*)e_true}, {GC "GameCenterPlatform::GetIsUnderage", (void*)e_false},
   {GC "GameCenterPlatform::GetUserImage", (void*)e_null}, {GC "GameCenterPlatform::InternalLoadAchievements", (void*)gc_load_achievements}, {GC "GameCenterPlatform::InternalReportProgress", (void*)gc_report_progress},
-  {GC "GameCenterPlatform::Internal_LoadUsers", (void*)e_void}, {GC "GameCenterPlatform::Internal_UserID", (void*)gc_user_id}, {GC "GameCenterPlatform::Internal_UserName", (void*)gc_user_name},
+  {GC "GameCenterPlatform::Internal_LoadUsers", (void*)e_void}, {GC "GameCenterPlatform::Internal_UserID", (void*)gc_user_id}, {GC "GameCenterPlatform::Internal_LegacyUserID", (void*)gc_user_id}, {GC "GameCenterPlatform::Internal_UserGameID", (void*)gc_user_id}, {GC "GameCenterPlatform::Internal_UserName", (void*)gc_user_name},
   {GC "GameCenterPlatform::ShowDefaultAchievementBanner", (void*)e_void}, {GC "GcLeaderboard::GcLeaderboard_Dispose", (void*)e_void}};
 void rt_extra_icalls(void (*add)(const char*, void*)) { for (auto& e : g_extra) add(e.name, e.fn); }
 
@@ -232,6 +239,8 @@ static SV void* joystick_names() {                             // string[]: the 
   for (int i = 0; i < g_npad; i++) ((u64*)(a + 0x20))[i] = str((u64)"Xbox Wireless Controller", 0, 0, 0, 0, 0); return (void*)a;
 }
 
+static SV char* pad_names() { scan(); std::string all; for (int i = 0; i < g_npad; i++) { if (i) all += ','; all += "Xbox Wireless Controller"; } return dup(all); }   // 1.3.0 asks the plugin, not the engine
+
 struct Point3 { float x, y, z; };
 template<class T> static T game_method(size_t address) {
   return reinterpret_cast<T>(g_img + g_hdr->machHeader + address);
@@ -243,29 +252,29 @@ static bool is_selectable_interactable(u8* sel) {
   if (!sel || !*(void**)(sel + 0x10)) return false;
   u8* vt = *(u8**)sel;
   if (!vt) return false;
-  return ((SV u8 (*)(void*, void*))(*(void**)(vt + 0x2b8)))(sel, *(void**)(vt + 0x2c0)) != 0;
+  return ((SV u8 (*)(void*, void*))(*(void**)(vt + at::kIsInteractable)))(sel, *(void**)(vt + at::kIsInteractable + 8)) != 0;
 }
 static bool is_hl_input_module(u8* im) {
   if (!im) return false;
-  u8* ti = *(u8**)(g_img + g_hdr->machHeader + 0x189a040); // HLInputModule_TypeInfo
+  u8* ti = *(u8**)(g_img + g_hdr->machHeader + at::InputModuleClass);
   return ti && *(u8**)im == ti;
 }
 static void clear_pointer_hover(u8* keep_sel, u8* keep_go) {
   static bool clearing = false;
   if (clearing) return;
   clearing = true;
-  u8* list = game_method<SV u8* (*)(void*)>(0x497fe0)(nullptr); // HLSelectable.get_AllSelectables
+  u8* list = game_method<SV u8* (*)(void*)>(at::AllSelectables)(nullptr); // HLSelectable.get_AllSelectables
   if (list) {
     u8* items = *(u8**)(list + 0x10);
     int size = *(int*)(list + 0x18);
     if (items && size > 0 && size < 4096) {
-      auto get_go = game_method<SV u8* (*)(void*, void*)>(0x9db4b0);
-      auto eval = game_method<SV void (*)(void*, void*)>(0x491170);
+      auto get_go = game_method<SV u8* (*)(void*, void*)>(at::GetGameObject);
+      auto eval = game_method<SV void (*)(void*, void*)>(at::Evaluate);
       for (int i = 0; i < size; ++i) {
         u8* s = *(u8**)(items + 0x20 + i * 8);
-        if (!s || s == keep_sel || !*(void**)(s + 0x10) || !s[0xa8]) continue;
+        if (!s || s == keep_sel || !*(void**)(s + 0x10) || !s[at::kPointerInside]) continue;
         if (keep_go && get_go(s, nullptr) == keep_go) continue;
-        s[0xa8] = 0;
+        s[at::kPointerInside] = 0;
         eval(s, nullptr);
       }
     }
@@ -274,82 +283,82 @@ static void clear_pointer_hover(u8* keep_sel, u8* keep_go) {
 }
 static void reevaluate_go(u8* target_go) {
   if (!target_go) return;
-  u8* list = game_method<SV u8* (*)(void*)>(0x497fe0)(nullptr);
+  u8* list = game_method<SV u8* (*)(void*)>(at::AllSelectables)(nullptr);
   if (!list) return;
   u8* items = *(u8**)(list + 0x10);
   int size = *(int*)(list + 0x18);
   if (!items || size <= 0 || size >= 4096) return;
-  auto get_go = game_method<SV u8* (*)(void*, void*)>(0x9db4b0);
-  auto eval = game_method<SV void (*)(void*, void*)>(0x491170);
+  auto get_go = game_method<SV u8* (*)(void*, void*)>(at::GetGameObject);
+  auto eval = game_method<SV void (*)(void*, void*)>(at::Evaluate);
   for (int i = 0; i < size; ++i) {
     u8* s = *(u8**)(items + 0x20 + i * 8);
     if (s && *(void**)(s + 0x10) && get_go(s, nullptr) == target_go) eval(s, nullptr);
   }
 }
 static void clear_selection(u8* es, u8* ev) {
-  if (!es || game_method<SV u8 (*)(void*, void*)>(0x761460)(es, nullptr)) return;
-  u8* old_cur = game_method<SV u8* (*)(void*, void*)>(0x75ecd0)(es, nullptr);
+  if (!es || game_method<SV u8 (*)(void*, void*)>(at::AlreadySelecting)(es, nullptr)) return;
+  u8* old_cur = game_method<SV u8* (*)(void*, void*)>(at::CurrentSelected)(es, nullptr);
   if (!old_cur) return;
-  game_method<SV void (*)(void*, void*, void*, void*)>(0x75ed20)(es, nullptr, ev, nullptr);
+  game_method<SV void (*)(void*, void*, void*, void*)>(at::SetSelected)(es, nullptr, ev, nullptr);
   // EventSystem.SetSelectedGameObject fires OnDeselect BEFORE setting currentSelectedGameObject=null,
   // so re-evaluate the deselected HLSelectable now that currentSelectedGameObject is null.
   reevaluate_go(old_cur);
 }
 extern "C" __declspec(dllexport) SV u8 ccr_is_object_selected(u8* im, u8* go, void* method) {
   if (!im || !go) return 0;
-  u8* es = game_method<SV u8* (*)(void*, void*)>(0x75f4a0)(im, nullptr); // BaseInputModule.get_eventSystem
-  u8* cur = es ? game_method<SV u8* (*)(void*, void*)>(0x75ecd0)(es, nullptr) : nullptr;
+  u8* es = game_method<SV u8* (*)(void*, void*)>(at::ModuleEventSystem)(im, nullptr); // BaseInputModule.get_eventSystem
+  u8* cur = es ? game_method<SV u8* (*)(void*, void*)>(at::CurrentSelected)(es, nullptr) : nullptr;
   if (!cur) return 0;
-  u8* saved = *(u8**)(im + 0xc0);
-  *(u8**)(im + 0xc0) = cur;
-  u8 res = game_method<SV u8 (*)(void*, void*, void*)>(0x77f590)(im, go, method);
-  *(u8**)(im + 0xc0) = saved;
+  u8* saved = *(u8**)(im + at::kLastSelected);
+  *(u8**)(im + at::kLastSelected) = cur;
+  u8 res = game_method<SV u8 (*)(void*, void*, void*)>(at::IsObjectSelected)(im, go, method);
+  *(u8**)(im + at::kLastSelected) = saved;
   return res;
 }
 extern "C" __declspec(dllexport) SV void ccr_selectable_pointer_enter(u8* sel, u8* ev) {
   if (sel && *(void**)(sel + 0x10)) {
     clear_pointer_hover(sel, nullptr);
     if (is_selectable_interactable(sel)) {
-      u8* es = game_method<SV u8* (*)(void*)>(0x7611a0)(nullptr); // EventSystem.get_current
+      u8* es = game_method<SV u8* (*)(void*)>(at::CurrentEventSystem)(nullptr); // EventSystem.get_current
       if (es) {
-        u8* go = game_method<SV u8* (*)(void*, void*)>(0x9db4b0)(sel, nullptr);
-        u8* im = game_method<SV u8* (*)(void*, void*)>(0x75ec90)(es, nullptr);
-        if (go && is_hl_input_module(im)) *(u8**)(im + 0xc0) = go;
+        u8* go = game_method<SV u8* (*)(void*, void*)>(at::GetGameObject)(sel, nullptr);
+        u8* im = game_method<SV u8* (*)(void*, void*)>(at::CurrentInputModule)(es, nullptr);
+        if (go && is_hl_input_module(im)) *(u8**)(im + at::kLastSelected) = go;
         clear_selection(es, ev);
       }
     }
   }
-  game_method<SV void (*)(void*, void*)>(0x491170)(sel, ev);
+  game_method<SV void (*)(void*, void*)>(at::Evaluate)(sel, ev);
 }
 extern "C" __declspec(dllexport) SV void ccr_selectable_pointer_exit(u8* sel, u8* ev) {
   if (sel && *(void**)(sel + 0x10)) {
-    u8* es = game_method<SV u8* (*)(void*)>(0x7611a0)(nullptr);
+    u8* es = game_method<SV u8* (*)(void*)>(at::CurrentEventSystem)(nullptr);
     if (es) {
-      u8* cur = game_method<SV u8* (*)(void*, void*)>(0x75ecd0)(es, nullptr);
-      u8* go = game_method<SV u8* (*)(void*, void*)>(0x9db4b0)(sel, nullptr);
+      u8* cur = game_method<SV u8* (*)(void*, void*)>(at::CurrentSelected)(es, nullptr);
+      u8* go = game_method<SV u8* (*)(void*, void*)>(at::GetGameObject)(sel, nullptr);
       if (cur && go && cur == go) clear_selection(es, ev);
     }
   }
-  game_method<SV void (*)(void*, void*)>(0x491170)(sel, ev);
+  game_method<SV void (*)(void*, void*)>(at::Evaluate)(sel, ev);
 }
 extern "C" __declspec(dllexport) SV void ccr_set_selected_object(u8* es, u8* selected, u8* pointer, void* method) {
-  u8* old_cur = es ? game_method<SV u8* (*)(void*, void*)>(0x75ecd0)(es, nullptr) : nullptr;
+  u8* old_cur = es ? game_method<SV u8* (*)(void*, void*)>(at::CurrentSelected)(es, nullptr) : nullptr;
   if (selected) clear_pointer_hover(nullptr, selected);
-  game_method<SV void (*)(void*, void*, void*, void*)>(0x75ed20)(es, selected, pointer, method);
+  game_method<SV void (*)(void*, void*, void*, void*)>(at::SetSelected)(es, selected, pointer, method);
   if (old_cur && old_cur != selected) reevaluate_go(old_cur);
 }
 extern "C" __declspec(dllexport) SV void ccr_process_mouse_event(u8* im, int id) {
   static bool has_prev = false;
   static Point3 prev_mouse{};
   Point3 now{};
-  game_method<SV void (*)(Point3*, void*)>(0x9e7e80)(&now, nullptr);
+  game_method<SV void (*)(Point3*, void*)>(at::MousePosition)(&now, nullptr);
   bool moved = has_prev && (fabsf(now.x - prev_mouse.x) >= 1.f || fabsf(now.y - prev_mouse.y) >= 1.f);
   has_prev = true;
   prev_mouse = now;
-  game_method<SV void (*)(void*, int)>(0x780e10)(im, id);
+  game_method<SV void (*)(void*, int)>(at::ProcessMouseEvent)(im, id);
   if (!moved || !im) return;
 
-  u8* list = game_method<SV u8* (*)(void*)>(0x497fe0)(nullptr);
+  u8* list = game_method<SV u8* (*)(void*)>(at::AllSelectables)(nullptr);
   bool any_hovered = false;
   if (list) {
     u8* items = *(u8**)(list + 0x10);
@@ -357,37 +366,37 @@ extern "C" __declspec(dllexport) SV void ccr_process_mouse_event(u8* im, int id)
     if (items && size > 0 && size < 4096) {
       for (int i = 0; i < size; ++i) {
         u8* s = *(u8**)(items + 0x20 + i * 8);
-        if (s && *(void**)(s + 0x10) && s[0xa8]) { any_hovered = true; break; }
+        if (s && *(void**)(s + 0x10) && s[at::kPointerInside]) { any_hovered = true; break; }
       }
     }
   }
   if (any_hovered) return;
 
-  u8* focused = *(u8**)(im + 0x70); // m_CurrentFocusedGameObject
+  u8* focused = *(u8**)(im + at::kFocused); // m_CurrentFocusedGameObject
   if (focused && list) {
     u8* items = *(u8**)(list + 0x10);
     int size = *(int*)(list + 0x18);
     if (items && size > 0 && size < 4096) {
-      auto get_go = game_method<SV u8* (*)(void*, void*)>(0x9db4b0);
-      auto orig_sel = game_method<SV u8 (*)(void*, void*, void*)>(0x77f590);
+      auto get_go = game_method<SV u8* (*)(void*, void*)>(at::GetGameObject);
+      auto orig_sel = game_method<SV u8 (*)(void*, void*, void*)>(at::IsObjectSelected);
       for (int i = 0; i < size; ++i) {
         u8* s = *(u8**)(items + 0x20 + i * 8);
         if (!is_selectable_interactable(s)) continue;
         u8* s_go = get_go(s, nullptr);
         if (!s_go) continue;
-        u8* saved = *(u8**)(im + 0xc0);
-        *(u8**)(im + 0xc0) = s_go;
+        u8* saved = *(u8**)(im + at::kLastSelected);
+        *(u8**)(im + at::kLastSelected) = s_go;
         u8 match = orig_sel(im, focused, nullptr);
-        *(u8**)(im + 0xc0) = saved;
+        *(u8**)(im + at::kLastSelected) = saved;
         if (match) {
-          s[0xa8] = 1;
+          s[at::kPointerInside] = 1;
           ccr_selectable_pointer_enter(s, nullptr);
           return;
         }
       }
     }
   }
-  clear_selection(game_method<SV u8* (*)(void*, void*)>(0x75f4a0)(im, nullptr), nullptr);
+  clear_selection(game_method<SV u8* (*)(void*, void*)>(at::ModuleEventSystem)(im, nullptr), nullptr);
 }
 
 // The launcher creates the directory before starting the player. Leave Unity's
@@ -411,4 +420,11 @@ const Sym g_plugins[] = {P("Unity_CoreInitialise", core_init), P("Unity_GetLocal
   P("ConnectCallback", cl_connect), P("HLCloud_InitializeWithGameObjectName", cl_init), P("HLCloud_GetUserId", cl_user), P("HLCloud_Synchronize", cl_sync), P("HLCloud_StringForKey", cl_gs), P("HLCloud_SetStringForKey", cl_ss),
   P("HLCloud_FloatForKey", cl_gf), P("HLCloud_SetFloatForKey", cl_sf), P("HLCloud_IntForKey", cl_gi), P("HLCloud_SetIntForKey", cl_si), P("HLCloud_BoolForKey", cl_gb), P("HLCloud_SetBoolForKey", cl_sb),
   P("HLLoginCallback", gc_login), P("HLLoadAccountPlayerNames", gc_names), P("HLGetAccountId", gc_account_id), P("HLShowAchievementPage", gc_page), P("HLReportAchievement", gc_report),
-  P("GetKey", pad_key), P("GetKeyDown", pad_down), P("GetKeyUp", pad_up), P("GetAxisValue", pad_axis), P("UpdatePlugin", pad_update), {nullptr, nullptr}};
+  P("GetKey", pad_key), P("GetKeyDown", pad_down), P("GetKeyUp", pad_up), P("GetAxisValue", pad_axis), P("UpdatePlugin", pad_update),
+  // 1.3.0 asks this Apple library to check for an Apple Arcade subscription and closes if it cannot. SEGA's game left Apple Arcade in 2022, so
+  // nobody can pass that check any more, and Windows has no such library. The port leaves the check out. The player's files are not changed.
+  P("DoRegisterAppWithFairPlay", e_void),
+  // Also 1.3.0. The engine's log bridge and Game Center's floating button have nothing to do here.
+  P("HLCloud_RetrieveAllCloudKeys", cl_keys), P("HLCloud_RemoveForKey", cl_remove), P("GetControllerNamesNative", pad_names), P("HLIsMultiplayerRestricted", e_false), P("SetDevelopmentBuild", e_void), P("Unity_TestNativeLogError", e_void),
+  P("Unity_ShowGameCenter", gc_page), P("Unity_IsAccessPointAvailable", e_false), P("Unity_IsAccessPointShown", e_false), P("Unity_IsPresentingGameCenter", e_false), P("Unity_ShowAccessPoint", e_void), P("Unity_HideAccessPoint", e_void), P("Unity_SetShowHighlights", e_void),
+  P("Unity_GetAccessPointOriginX", e_zero), P("Unity_GetAccessPointOriginY", e_zero), P("Unity_GetAccessPointSizeWidth", e_zero), P("Unity_GetAccessPointSizeHeight", e_zero), {nullptr, nullptr}};

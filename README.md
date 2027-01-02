@@ -1,16 +1,28 @@
 # ChuChu Rocket! Universe Re-United
 
-A Windows x64 port that builds locally from your own Mac 1.2.1 game. This project ships the porting tools and launcher. You supply the game.
+A Windows x64 port that builds locally from your own Mac copy of the game. This project ships the porting tools and launcher. You supply the game.
 
 **This is a fully human-driven, AI-powered port of ChuChu Rocket! Universe.** I direct the project and set the standard for accepting changes. AI assists with reverse engineering, implementation, testing and documentation.
 
-**The tested Mac edition has 271 extra cut-level bundles absent from the tested iOS edition.** Choose **Cut levels** in the launcher or open **CutLevels.cmd** after setup. Originals and experimental repairs are separate from normal play. Some unfinished levels may fail to load or crash. [See the level guide and duplicate list](docs/cut-levels.md).
+## Which copy of the game do you need?
 
-**Compatibility depends on the files inside your copy.** The sample Mac executable had already been modified before this project received it. Other 1.2.1 binaries may fail the compatibility check. To check your own `.app`, `.dmg` or `.ipa` locally, run `py -3.12 tools/build.py <target> "path to your copy" --check` (`windows`, `macos`, `linux`, `android`, `ios`). Windows x64 (from Mac 1.2.1) and native Android ARM64 relink (from iOS 1.3.0, verified on ARM64 Android 11 hardware at 60 fps including cross-platform Windows ↔ Android LAN, dedicated server, and internet P2P) are playable; macOS and iOS native patchers stage patched bundles ready to compile/sign on a Mac or pack with CI binaries; Linux x64 launches the Windows x64 build via Wine/Proton + DXVK (`tools/play_linux.sh`). See [the platform roadmap](docs/roadmap.md).
+**Use version 1.3.0 if you have it.** It is the final version of the game and the best way to play. Version 1.2.1 is worth adding for one thing: 271 unfinished levels that SEGA removed before 1.3.0.
+
+| You want to play on | Main copy | For the cut levels, also add |
+|---|---|---|
+| Windows | **Mac 1.3.0** (Mac 1.2.1 also works by itself) | Mac 1.2.1 |
+| Android, iPhone, iPad | **iOS 1.3.0** | Mac 1.2.1 |
+| Linux, Mac | **Mac 1.2.1** (1.3.0 is not supported there yet) | Nothing, it has them |
+
+**Still in development:** Mac 1.3.0 support is not in a release yet, and setup cannot add the cut levels to 1.3.0 yet. Until then, the cut levels need a build made from Mac 1.2.1.
+
+The 1.2.1 copy is always optional when you have 1.3.0. If setup finds both, it builds 1.3.0. Cut levels are kept apart from your normal game and saves, and some may not load or may crash. [See the level guide and duplicate list](docs/cut-levels.md).
+
+**Compatibility depends on the files inside your copy.** The sample Mac executable had already been modified before this project received it. Other copies may fail the compatibility check. To check your own `.app`, `.dmg` or `.ipa` locally, run `py -3.12 tools/build.py <target> "path to your copy" --check` (`windows`, `macos`, `linux`, `android`, `ios`). Windows x64 (from Mac 1.3.0 or 1.2.1) and native Android ARM64 relink (from iOS 1.3.0, verified on ARM64 Android 11 hardware at 60 fps including cross-platform Windows ↔ Android LAN, dedicated server, and internet P2P) are playable; macOS and iOS native patchers stage patched bundles ready to compile/sign on a Mac or pack with CI binaries; Linux x64 launches the Windows x64 build via Wine/Proton + DXVK (`tools/play_linux.sh`). See [the platform roadmap](docs/roadmap.md).
 
 ## Start on Windows
 
-You only need your own copy of the game, an internet connection for the first build, and a writable folder with about 4 GB free. `ReUnited.exe` uses Python 3.12, Git for Windows and 7-Zip if they are installed, and otherwise downloads portable copies (about 95 MB) into `work/tools`. Nothing is installed on your PC. The first build also downloads about 850 MB of build tools plus Python dependencies, and deletes the installers once they are unpacked.
+You only need your own copy of the game, an internet connection for the first build, and a writable folder with about 4 GB free. `ReUnited.exe` uses Python 3.12, Git for Windows and 7-Zip if they are installed, and otherwise downloads portable copies (about 95 MB) into `work/tools`. Nothing is installed on your PC. The first build also downloads about 270 MB of build tools for version 1.3.0, or 830 MB for 1.2.1, plus Python dependencies, and deletes the installers once they are unpacked.
 
 To build from a source checkout instead, install Python 3.12 with the Windows py launcher first.
 
@@ -18,7 +30,7 @@ To build from a source checkout instead, install Python 3.12 with the Windows py
 - **Native Android relink (desktop, from iOS 1.3.0)** — Run `py -3.12 tools/build.py android "path\to\iOS.ipa" --relink` to produce a signed 16 KB-aligned Unity `2020.3.12f1` ARM64 APK (`work/android_relink/ReUnited-Android-Real.apk`, hardware-verified on Android 11 ARM64; never auto-installed).
 - **Native macOS / iOS staging (with optional CI binaries)** — Run `py -3.12 tools/build.py macos "path\to\Mac.app"` or `tools/build.py ios "path\to\iOS.ipa"`. `.github/workflows/ci.yml` builds unsigned `libReUnitedMac.dylib` and `ReUnitediOS.framework` (plus Android/Windows/Linux companion builds) without any game files; pass `--dylib <path>` on macOS, or `--framework <path> --pack-ipa` on iOS to pack an unsigned `.ipa` directly on Windows for sideloading with your own Apple ID (Xcode, Sideloadly, AltStore, or SideStore). Alternatively, compile on a Mac with `src/macos/build_macos.sh` / `src/ios/build_ios.sh`.
 - **Linux x64** — Copy the built Windows `work/game/` directory to Linux and launch with `bash tools/play_linux.sh` (Unity `2018.4.7f1` has no native Linux IL2CPP player; uses Wine/Proton + DXVK).
-- **Release ZIP** — Extract the ZIP, place one .dmg or Mac .app beside ReUnited.exe and run it. With no copy present it opens a DMG picker. To update, close the game and extract the new ZIP over the same folder. The next start builds the game again, which takes a minute or two and leaves your saves alone.
+- **Release ZIP** — Extract the ZIP, place your Mac .dmg or .app beside ReUnited.exe and run it. If you have both versions, place both there. With no copy present it asks for one. To update, close the game and extract the new ZIP over the same folder. The next start builds the game again, which takes a minute or two and leaves your saves alone.
 - **Source checkout** — Run `py -3.12 tools/build.py windows "D:\Games\My Copy.app"` or pass the path to your Mac DMG. Run `Play.cmd` to play. The game itself is in `work/game`.
 - **RecompLauncher and Quiver** — Select your Mac DMG or .app directory in setup. The package includes the setup manifest. Press Play to start the game.
 - **Decomp Buddy** — Use the Windows ZIP and first-run setup above. This project builds on the player's computer.

@@ -72,6 +72,8 @@ GAME_PATCHES = [
     (0xD776C4, "Hardlight.UI.SettingsPage$$Action_OnBack+0xd8"),
     # The Game Center button on the title and pause screens stays hidden (ccr_hide_game_center).
     (0xE0DEF8, "GameCenterAccessPointWrapper$$Awake"),
+    # Tail call to MetagameManager.StoreGameResult: a finished cut level is not part of the story (ccr_store_result).
+    (0xE38970, "GameRuntimeManager$$OnGameResult+0x7c"),
 ]
 
 # (place, original instruction, new instruction). SEGA's "Use of Data" page asks about a service that is gone, so Multiplayer opens without it:

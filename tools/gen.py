@@ -1,8 +1,9 @@
 """Generate gen/icalls.cpp (engine-call ABI thunks) and gen/api.inc (il2cpp_* export thunks)."""
 import sys, json, re, collections
 sys.path.insert(0, 'tools')
-raw = open(sys.argv[1], 'rb').read()
-names = sorted({s.decode('latin1') for s in raw[0x14eebc0:0x14eebc0 + 0x40b7c].split(b'\0') if re.match(rb'^[\w.+/`<>]+::[\w.<>]+(\(.*\))?$', s)})
+from machlib import Image
+im = Image(sys.argv[1]); raw = im.mem(); cs = im.sec('__cstring')
+names = sorted({s.decode('latin1') for s in bytes(raw[cs.va:cs.va + cs.size]).split(b'\0') if re.match(rb'^[\w.+/`<>]+::[\w.<>]+(\(.*\))?$', s)})
 by = collections.defaultdict(list)
 for m in json.load(open('work/dump/script.json'))['ScriptMethod']: by[m['Name']].append(m['Signature'])
 T = {'int32_t', 'uint32_t', 'int64_t', 'uint64_t', 'int16_t', 'uint16_t', 'int8_t', 'uint8_t', 'float', 'double', 'bool', 'intptr_t', 'uintptr_t', 'void'}

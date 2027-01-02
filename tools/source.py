@@ -10,13 +10,20 @@ import re
 import subprocess
 import sys
 import tempfile
+from xml.parsers.expat import ExpatError
 import zipfile
 
+import image_safety
 from lan_protocol import Reader
 
 DEFS = "Game Definitions/game_definitions.bytes"
-MAC_CODE = "51b8f326b3772ab12bd591bb9e3033e68dcac68ea23226853fccdc1fbf0dcffd"
-MAC_METADATA = "320a46af72edb8497a785ff79011c59f706c4de66eaee7be2ca09937f4cf92fa"
+# The Mac copies that the Windows port was made for: SHA-256 of the code and of the metadata, and the Unity version.
+MAC = {
+    "1.3.0": ("d1ceec89c80383a338b5b4ddccd79a241fb3f2928688861e01e24fb2e514eeae",
+              "65815e94a4d7ae887a9864927c9cc9af53192b41805f8c0095d2bc1cb4f5926d", b"2020.3.12f1"),
+    "1.2.1": ("51b8f326b3772ab12bd591bb9e3033e68dcac68ea23226853fccdc1fbf0dcffd",
+              "320a46af72edb8497a785ff79011c59f706c4de66eaee7be2ca09937f4cf92fa", b"2018.4.7f1"),
+}
 IOS_FRAMEWORK = "a9ad903fffd248e17c7e4c9648b89a95425f9b4bd7bd83624a8d7eca88d3665f"
 RULESET = "6f5e74e67b0d7c8db79703d13330d73ca79f27501513b55b5634543dadcf3a07"
 SOURCE_ERRORS = (OSError, ValueError, RuntimeError, zipfile.BadZipFile,
@@ -62,10 +69,46 @@ def shorten(app):
     return app
 
 
-def disk_image(path):
+def sevenzip():
     exe = os.getenv("SEVENZIP", "C:/Program Files/7-Zip/7z.exe")
     if not Path(exe).is_file():
         raise ValueError("Install 7-Zip or set SEVENZIP to the path to 7z.exe.")
+    return exe
+
+
+def mac_version(path):
+    """The version that a Mac app or disk image says it has, or None. It unpacks nothing else, so it takes no time."""
+    try:
+        if path.is_dir():
+            data = (path / "Contents/Info.plist").read_bytes()
+        else:
+            data = subprocess.run([sevenzip(), "e", "-so", str(path.resolve()), "-ir!*.app/Contents/Info.plist"],
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+            data = data[:data.find(b"</plist>") + 8]  # the file's extended attributes can follow it
+        return plistlib.loads(data).get("CFBundleShortVersionString")
+    except (OSError, ValueError, AttributeError, ExpatError, plistlib.InvalidFileException):
+        return None
+
+
+def mac_copies(*folders):
+    """Every Mac copy in these folders that can be built, the newest version first: [(version, path)]."""
+    found = []
+    for folder in folders:
+        for path in sorted(folder.glob("*")):
+            if path.suffix.lower() == ".dmg" or (path.suffix.lower() == ".app" and (path / "Contents").is_dir()):
+                version = mac_version(path)
+                if version in MAC:
+                    found.append((version, path))
+    # Of two copies of a version take the shorter name: "Game.dmg" before "Game (2).dmg"
+    return sorted(found, key=lambda f: (-list(reversed(MAC)).index(f[0]), len(f[1].name), f[1].name))
+
+
+def disk_image(path):
+    exe = sevenzip()
+    try:
+        image_safety.check(path)
+    except image_safety.UnsafeImage as exc:
+        raise ValueError(f'{exc} To do that, run: py -3.12 tools/image_safety.py "{path}"') from exc
     with path.open("rb") as stream:
         key = hashlib.file_digest(stream, "sha256").hexdigest()[:16]
     cache = Path("work/sources").resolve() / key
@@ -79,7 +122,7 @@ def disk_image(path):
                                       "-ir!*.app/Contents/Frameworks/GameAssembly.dylib"], stdout=subprocess.DEVNULL)
             if status or not dest.is_dir():
                 raise ValueError("Could not unpack this disk image. It may be damaged or not a Mac disk image, "
-                                 "or the drive may be full. Choose your Mac 1.2.1 .dmg again.")
+                                 "or the drive may be full. Choose your Mac .dmg again.")
             dest.rename(cache)
     apps = find_apps(cache)
     if len(apps) != 1:
@@ -149,10 +192,11 @@ def inspect_source(path):
             report["code_sha256"] = hashlib.sha256(code).hexdigest()
             report["metadata_sha256"] = hashlib.sha256(metadata).hexdigest()
             reason = "supported"
-            if report["code_sha256"] != MAC_CODE or report["metadata_sha256"] != MAC_METADATA:
-                reason = "Unrecognized Mac code or metadata. The Windows port needs the tested 1.2.1 layout."
-            elif read(base + "globalgamemanagers", 16 << 20)[20:31] != b"2018.4.7f1\0":
-                reason = "Expected Unity 2018.4.7f1 game data."
+            code_sum, metadata_sum, unity = MAC.get(report["version"], ("", "", b""))
+            if report["code_sha256"] != code_sum or report["metadata_sha256"] != metadata_sum:
+                reason = "Unrecognized Mac code or metadata. The Windows port needs the tested 1.3.0 or 1.2.1 copy."
+            elif unity + b"\0" not in read(base + "globalgamemanagers", 16 << 20)[:64]:
+                reason = f"Expected Unity {unity.decode()} game data."
             elif report["server"] != "supported":
                 reason = report["server"]
             else:
@@ -161,10 +205,13 @@ def inspect_source(path):
                         reason = "Missing Mac game data file " + name
                         break
             report["windows"] = reason
-            report["macos"] = "supported" if reason == "supported" else reason
-            report["linux"] = (
-                "supported (Wine/Proton + DXVK via Windows x64 build)" if reason == "supported" else reason
-            )
+            if reason == "supported" and report["version"] != "1.2.1":
+                report["macos"] = report["linux"] = "requires Mac 1.2.1 copy"
+            else:
+                report["macos"] = reason
+                report["linux"] = (
+                    "supported (Wine/Proton + DXVK via Windows x64 build)" if reason == "supported" else reason
+                )
             report["android_relink"] = "requires iOS 1.3.0 ARM64 copy"
             report["ios"] = "requires iOS 1.3.0 copy"
         else:
@@ -189,9 +236,16 @@ def inspect_source(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
-    parser.add_argument("--resolve", action="store_true", help="Print the compatible Windows source path")
+    parser.add_argument("--resolve", action="store_true", help="Print the path to build from and its version")
+    parser.add_argument("--find", action="store_true", help="Print the best Mac copy in this folder")
     args = parser.parse_args()
     try:
+        if args.find:
+            copies = mac_copies(args.source)
+            if not copies:
+                raise ValueError("Put your Mac .dmg or .app in this folder, or pass the path to it to setup.sh.")
+            print(copies[0][1].as_posix())
+            return 0
         path, report, _ = inspect_source(args.source)
         if not args.resolve:
             print(json.dumps(report, indent=2))
@@ -199,6 +253,7 @@ def main():
             raise ValueError(report["windows"])
         else:
             print((path / "Contents").as_posix())
+            print(report["version"])
     except SOURCE_ERRORS as exc:
         print("wrong-input game", exc, file=sys.stderr)
         return 2

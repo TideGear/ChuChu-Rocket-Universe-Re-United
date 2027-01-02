@@ -4,7 +4,8 @@ _d = None
 def _dll():
     global _d
     if _d is None:
-        p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'work/editor/Editor/Data/Tools/D3Dcompiler_47.dll'); _d = C.WinDLL(p)
+        p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'work/editor/Editor/Data/Tools/D3Dcompiler_47.dll')
+        _d = C.WinDLL(p if os.path.isfile(p) else os.path.join(os.environ['SystemRoot'], 'System32/D3DCompiler_47.dll'))  # Unity's copy, or else the one in Windows
         _d.D3DCompile.argtypes = [C.c_char_p, C.c_size_t, C.c_char_p, C.c_void_p, C.c_void_p, C.c_char_p, C.c_char_p, C.c_uint, C.c_uint, C.POINTER(C.c_void_p), C.POINTER(C.c_void_p)]
         _d.D3DStripShader.argtypes = [C.c_char_p, C.c_size_t, C.c_uint, C.POINTER(C.c_void_p)]; _d.D3DDisassemble.argtypes = [C.c_char_p, C.c_size_t, C.c_uint, C.c_char_p, C.POINTER(C.c_void_p)]
     return _d

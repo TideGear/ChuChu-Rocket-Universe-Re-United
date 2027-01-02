@@ -120,7 +120,7 @@ class Program:
         p.samplers = {}; p.textures = {}; p.cbuffers = {}; p.sbuffers = {}; p.shadow = {}
     def hlsl(p, link, shadow_slot=None, srv_slot=None):
         """link: ordered [(name, type)] shared by both stages of the pass."""
-        out = [PRELUDE]; ex = Expr(p.textures); instance = vertexid = fragcoord = False
+        out = [PRELUDE]; ex = Expr(p.textures); instance = base = vertexid = fragcoord = False
         for a in p.args:
             m = re.search(r'\[\[\s*(\w+)\s*(?:\(\s*(\d+)\s*\))?\s*\]\]', a); at, ix = m[1], int(m[2]) if m[2] else None; d = a[:m.start()].strip()
             if at == 'stage_in': continue
@@ -134,6 +134,7 @@ class Program:
                 if not x: raise Bad('buffer ' + d)
                 (p.sbuffers if x[1] == 'device' else p.cbuffers)[x[4]] = (x[2], x[3], ix)
             elif at == 'instance_id': instance = d.split()[-1]
+            elif at == 'base_instance': base = d.split()[-1]  # D3D counts instances from 0 already
             elif at == 'vertex_id': vertexid = d.split()[-1]
             elif at == 'position': fragcoord = d.split()[-1]
             else: raise Bad('argument ' + a)
@@ -192,7 +193,7 @@ class Program:
             outs = [(t, n) for t, n, a, at in p.raw['Mtl_VertexOut']]
             out.append('struct VOut {\n%s};\n' % ''.join('  %s %s;\n' % x for x in outs))
             sig = (['VIn input'] if p.inputs else []) + (['uint %s : SV_InstanceID' % instance] if instance else []) + (['uint %s : SV_VertexID' % vertexid] if vertexid else [])
-            out.append('VOut run(%s) {\nVOut output = (VOut)0;\n%s\n}\n' % (', '.join(x.split(' :')[0] for x in sig), body))
+            out.append('VOut run(%s) {\nVOut output = (VOut)0;\n%s%s\n}\n' % (', '.join(x.split(' :')[0] for x in sig), 'uint %s = 0;\n' % base if base else '', body))
             asg = 'Link o = (Link)0; VOut r = run(%s); o.mtl_Position = r.mtl_Position;\n' % ', '.join(x.split(' :')[0].split()[-1] for x in sig)
             have = {n: t for t, n in outs}
             for n, t in link:

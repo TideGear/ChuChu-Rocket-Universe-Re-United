@@ -4,11 +4,12 @@ import json
 import sys
 from pathlib import Path
 
+import image_safety
 from launcher import ROOT, prepare
 from source import inspect_source, SOURCE_ERRORS
 
 TARGETS = {
-    "windows": "Requires the tested Mac 1.2.1 code and metadata on a Windows x64 build host.",
+    "windows": "Requires the tested Mac 1.3.0 or 1.2.1 copy on a Windows x64 build host.",
     "macos": "Requires the tested Mac 1.2.1 copy (compile & ad-hoc sign companion dylib on a Mac, or pass --dylib).",
     "linux": "Requires the tested Mac 1.2.1 copy; runs the Windows x64 build via Wine/Proton + DXVK (tools/play_linux.sh).",
     "android": "Native relink requires the tested iOS 1.3.0 copy.",
@@ -32,6 +33,8 @@ def main():
     if (args.apk or args.relink) and (args.target != "android" or args.check):
         parser.error("--apk/--relink require android without --check")
     try:
+        if args.source.suffix.lower() == ".dmg" and not args.check:
+            image_safety.confirm(args.source)
         app, report, _ = inspect_source(args.source)
         print(json.dumps(report, indent=2), flush=True)
         if args.target == "android":
@@ -73,7 +76,7 @@ def main():
             )
             return 0
         if args.target == "linux":
-            if report["platform"] != "macOS" or report.get("windows") != "supported":
+            if report["platform"] != "macOS" or not report.get("linux", "").startswith("supported"):
                 print("Unavailable.", report.get("linux", TARGETS["linux"]), file=sys.stderr)
                 return 2
             if args.check:
