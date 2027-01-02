@@ -39,10 +39,10 @@ Mac 1.3.0 works on Windows, Mac 1.2.1's 271 extra levels can be played in every 
 
 ### Known to be broken or missing in this commit
 
-1. **Packaging list.** `cut_levels_ui.h` (src) and `cut_import` (tools) are missing from `BUILD_FILES` in `tools/launcher.py`. A 1.3.0 build from a ZIP made from this commit will fail, and `tests/test_ci_host.py` should fail too, because it checks that every included file is packaged. Also add `cut_levels_ui.h` to the dependency list in `build.sh`, and `cut_import.py` to `tools/stage_android_builder.py`.
+1. **Packaging list.** `cut_levels_ui.h` (src) and `cut_import` (tools) are missing from `BUILD_FILES` in `tools/launcher.py`. A 1.3.0 build from a ZIP made from this commit will fail. `tests/test_ci_host.py` fails on exactly this, here and very likely in CI, where the Windows and Linux jobs are red at the step that runs it. Also add `cut_levels_ui.h` to the dependency list in `build.sh`, and `cut_import.py` to `tools/stage_android_builder.py`.
 2. **Setup does not import cut levels.** Nothing in the launcher, `setup.sh`, `tools/build.py` or the Android builder calls `tools/cut_import.py`. It has only been run by hand. `CutLevels.cmd` does not support 1.3.0 yet, although the importer's `Read me.txt` mentions it.
 3. **Title screen layout not seen.** The newest code puts Cut Levels on its own row beneath Multiplayer and leaves SEGA's three buttons where they were. It compiled, but no picture of it exists: the test game was not running when the picture was to be taken, and the reason is unknown. Start there, with `runtime.log` and `player.log`.
-4. **Android and iOS cut-level code has never been compiled.** `rt_ach_ui.cpp` now pulls in `cut_levels_ui.h` through `achievements_ui.cpp`, and `rt_mp_ui.cpp` has its own copies of helper names that moved to `game_ui.h`, so name clashes are likely. The new hook for storing results is also untested there.
+4. **Android and iOS cut-level code has never been run.** The Android runtime compiled in CI on commit 357b3bf. The Mac, iOS and on-device builder jobs had not finished when this was written, so check them. The new hook for storing results is also untested there.
 
 ### Not tested
 
@@ -66,22 +66,22 @@ Mac 1.3.0 works on Windows, Mac 1.2.1's 271 extra levels can be played in every 
 ### Local test tools (`work/v130`, not in Git)
 
 - `b13.sh` builds the 1.3.0 test tree `p13/`. `live.sh start`, `live.sh do "commands" seconds picture` and `live.sh stop` keep one copy open; `stop` puts the window settings in the registry back.
-- `sweep.py <folder> <windows> [list]` loads levels by script and `killsweep.ps1` ends it. `C:/Dev/ccr_sweep/redo.txt` lists the 14 levels to repeat.
+- `sweep.py <folder> <windows> [list]` loads levels by script (use 1 window) and `killsweep.ps1` ends it. `C:/Dev/ccr_sweep/redo.txt` lists the 14 levels to repeat.
 - `sym.py` names 1.3.0 functions, `disa.py <file> <address> <length> x64|arm64` disassembles, `odin.py` reads level data.
 - `C:/Dev/ccr_sweep` was made for these tests and can be deleted at the end. Remove the `ChuChu Rocket Universe_Data` junctions with `rmdir` first, never their targets.
 - `dump_arm64` is the Mac's ARM code. iOS addresses come from `work/dump_ios/dump.cs`.
 
 ### Order of work
 
-1. Fix the four points under "Known to be broken or missing", starting with the packaging list.
+1. Fix the four points under "Known to be broken or missing", starting with the packaging list, and get CI green.
 2. Rerun the 14 levels, load them all in 1.2.1 for comparison, then test winning, battles, bosses and `custom/`.
 3. Finish the Windows 1.3.0 checks above and add 1.3.0's counts to `tests/run.sh`.
 4. Android: compile, back up the tablet's saves and check the backup, install, load every level, LAN with Windows, then one build with the on-device builder.
 5. iOS: include the levels and run every check possible without Apple hardware.
 6. Update the README, docs and launcher texts. Run every suite, 15 minutes of play on each platform, and a full review of the changes.
-7. Release only when all of that passes: version and tag from that day's date, green CI on that commit, the usual 8 assets, then download and compare them and run setup from the published ZIP.
+7. Cut the release once all of that passes, and not before: version and tag from that day's date, green CI on that commit, the usual 8 assets, then download and compare them and run setup from the published ZIP.
 
-Limits: never touch the owner's real saves; test on copies of `Original Game Files`; on the tablet, never uninstall the game, clear its data or touch other apps; no game or Unity files, personal details or AI attribution in Git or the release; do not weaken a test to make it pass; say in the release notes that iOS was not run on a device, and anything else untested.
+Limits: run one copy of the game at a time, two at most; never touch the owner's real saves; test on copies of `Original Game Files`; on the tablet, never uninstall the game, clear its data or touch other apps; no game or Unity files, personal details or AI attribution in Git or the release; do not weaken a test to make it pass; say in the release notes that iOS was not run on a device, and anything else untested.
 
 ## Older checkpoint (2026-12-27 to 2026-12-30)
 
