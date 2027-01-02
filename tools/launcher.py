@@ -242,6 +242,15 @@ def main():
     if args.windowed:
         flags.extend(["-screen-fullscreen", "0", "-screen-width", "1280", "-screen-height", "720"])
     if args.cut:
+        edition = root / "work/edition.txt"
+        if edition.exists() and edition.read_text().strip() == "1.3.0":
+            source = Path((root / "work/source.txt").read_text(encoding="utf8").strip()).parent
+            os.environ["SEVENZIP"] = build_tools(root)[1].as_posix()
+            target = game.parent / "ChuChu Rocket Universe_Data/StreamingAssets/AssetBundles/osx"
+            with only_builder(root):
+                status = subprocess.call([root / "work/venv/Scripts/python.exe", "-X", "utf8",
+                                          root / "tools/cut_import.py", "--windows", source, target], cwd=root)
+            return status or subprocess.call([game, *flags, *extra], cwd=game.parent)
         return subprocess.call([root / "work/venv/Scripts/python.exe", root / "tools/cut_levels.py",
                                 *(["--windowed"] if args.windowed else []), *extra], cwd=root)
     return subprocess.call([game, *flags, *extra], cwd=game.parent)

@@ -17,7 +17,6 @@ import json
 import re
 import struct
 import sys
-from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 NAMES = (Path(__file__).parent / "mac_only.txt").read_text().split()
@@ -306,8 +305,14 @@ def add_levels(mac, game, workers=None, folder=None):
         number = re.search(r"-[0-9]+$", have[key].name).group()
         todo.append((str(mac), str(game), str(source), str(game / "level_definitions" / (name + number)), name, sample._m_target_platform, scenes))
     if workers == 0:
-        done = dict(map(job, todo))
+        global _infos
+        _infos = None
+        try:
+            done = dict(map(job, todo))
+        finally:
+            _infos = None
     else:
+        from concurrent.futures import ProcessPoolExecutor
         with ProcessPoolExecutor(workers) as pool:
             done = dict(pool.map(job, todo, chunksize=8))
     listed = []  # the game looks levels up by name in every entry, so the list must not use the plain names
@@ -331,5 +336,72 @@ def add_levels(mac, game, workers=None, folder=None):
     return len(todo)
 
 
-if __name__ == "__main__":
+def unpack_mac_zip(archive, dest):
+    """Read only the bundles needed by the on-device importer, into a fresh directory."""
+    import plistlib
+    import zipfile
+    import shutil
+    with zipfile.ZipFile(archive) as z:
+        apps = [n for n in z.namelist() if n.endswith(".app/Contents/Info.plist") and not n.startswith("__MACOSX/")]
+        if (len(apps) != 1 or z.getinfo(apps[0]).file_size > 1048576 or
+                plistlib.loads(z.read(apps[0])).get("CFBundleShortVersionString") != "1.2.1"):
+            raise ValueError("Select a ZIP containing one Mac 1.2.1 .app for Cut Levels.")
+        prefix = apps[0][:-len("Info.plist")] + "Resources/Data/StreamingAssets/AssetBundles/osx/"
+        remaining = 512 << 20
+        for item in z.infolist():
+            if not item.filename.startswith(prefix):
+                continue
+            rel = item.filename[len(prefix):]
+            if rel != "inapp_catalogue":
+                if not re.fullmatch(r"(level_definitions|metagame|game)/[a-zA-Z0-9_.-]+", rel):
+                    continue
+                name = plain(rel.split("/")[1])
+                if name not in NAMES and name != "metagamedata" and not re.fullmatch("zone_.*_assets", name):
+                    continue
+            remaining -= item.file_size
+            if remaining < 0:
+                raise ValueError("Mac level files exceed the expected size.")
+            target = Path(dest) / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(item) as src, target.open("xb") as out:
+                shutil.copyfileobj(src, out)
+    return Path(dest)
+
+
+def find_mac_levels(source, explicit=None, cache=None):
+    """Resolve an optional companion copy without ever modifying it without consent."""
+    from source import inspect_source, mac_copies
+    import image_safety
+    path = explicit
+    if not path:
+        folders = dict.fromkeys([Path(source).resolve().parent, Path.cwd(), Path.cwd() / "Original Game Files"])
+        path = next((p for version, p in mac_copies(*folders) if version == "1.2.1"), None)
+    if not path and cache and cache.is_file():
+        saved = Path(cache.read_text(encoding="utf8").strip())
+        if (saved / "inapp_catalogue").is_file():
+            return saved
+    if not path:
+        print("For Cut Levels, put the Mac 1.2.1 .dmg or .app beside your 1.3.0 copy and run setup again. Normal play needs only 1.3.0.")
+        return None
+    path = Path(path)
+    if path.suffix.lower() == ".dmg":
+        image_safety.confirm(path)
+    app, report, _ = inspect_source(path)
+    if report["version"] != "1.2.1" or report["windows"] != "supported":
+        raise ValueError("Cut Levels requires the supported Mac 1.2.1 copy.")
+    return app / "Contents/Resources/Data/StreamingAssets/AssetBundles/osx"
+
+
+def windows_import(source, target):
+    cache = Path("work/cut-source.txt")
+    mac = find_mac_levels(source, cache=cache)
+    if mac:
+        count = add_levels(mac, target, workers=4, folder="Cut Levels")
+        cache.write_text(str(mac.resolve()), encoding="utf8")
+        print(f"Cut Levels added {count} entries from {len(NAMES)} files.")
+
+
+if __name__ == "__main__" and sys.argv[1] == "--windows":
+    windows_import(sys.argv[2], sys.argv[3])
+elif __name__ == "__main__":
     print(add_levels(sys.argv[1], sys.argv[2], folder=sys.argv[3] if len(sys.argv) > 3 else None), "cut levels added")

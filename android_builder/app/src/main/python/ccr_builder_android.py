@@ -63,6 +63,7 @@ def build_game_apk(
     builder_assets_str: str,
     out_unsigned_apk_str: str,
     callback=None,
+    cut_zip=None,
 ) -> str:
     """Build an unsigned 16 KB-aligned native Android APK from an iOS 1.3.0 .ipa."""
     def report(frac: float, msg: str) -> None:
@@ -127,6 +128,13 @@ def build_game_apk(
         ),
     )
     gc.collect()
+
+    if cut_zip:
+        import cut_import
+        report(0.84, "Adding Cut Levels from Mac 1.2.1...")
+        mac = cut_import.unpack_mac_zip(cut_zip, work_dir / "mac_levels")
+        cut_import.add_levels(mac, assets_dir / "AssetBundles/ios", workers=0)
+        gc.collect()
 
     # 5. Decode original iOS AppIcon (0.84 -> 0.86)
     report(0.84, "Extracting original app icon...")

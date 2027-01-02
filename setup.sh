@@ -55,6 +55,9 @@ step "assets"; echo "This build was not finished. Run setup again." > work/unfin
 [ "$(cat $G/edition.txt 2>/dev/null || echo 1.2.1)" = $VERSION ] || rm -rf "$G"
 mkdir -p "$D/Resources"; echo $VERSION > $G/edition.txt
 $PY tools/convert_assets.py "$APP/Resources/Data" "$D" | tail -1
+if [ "$VERSION" = 1.3.0 ]; then
+  $PY -X utf8 tools/cut_import.py --windows "$SOURCE" "$D/StreamingAssets/AssetBundles/osx"
+fi
 R=$V; if [ $VERSION = 1.2.1 ]; then R=work/editor/Editor/Data/PlaybackEngines/windowsstandalonesupport/Variations/win64_nondevelopment_mono; else cp $V/baselib.dll $G/; fi
 cp "$R/Data/Resources/unity default resources" "$D/Resources/"
 cp $V/WindowsPlayer.exe "$G/ChuChu Rocket Universe.exe"; cp $V/UnityPlayer.dll $V/UnityCrashHandler64.exe build/GameAssembly.dll build/CcrRuntime.dll $G/

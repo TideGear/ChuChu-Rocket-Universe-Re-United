@@ -86,6 +86,7 @@ def patch_ios(
     allow_unknown: bool = False,
     framework_path: Path | None = None,
     pack_ipa: Path | bool | None = None,
+    cut_mac: Path | None = None,
 ) -> dict:
     """Stage and patch a private copy of iOS 1.3.0 Payload/ChuChu.app under work/ios/."""
     src_app = _resolve_ios_app(source)
@@ -106,6 +107,9 @@ def patch_ios(
         raise ValueError("Refusing to patch the original iOS .app in place")
 
     _copy_tree(src_app, staged_app)
+    if cut_mac:
+        from cut_import import add_levels
+        add_levels(cut_mac, staged_app / "Data/Raw/AssetBundles/ios", workers=4, folder="Cut Levels")
 
     meta_info = macho_patch.patch_metadata_gatekeeper(staged_app / IOS_META_REL, lan_host)
     if meta_info["version"] != 27:

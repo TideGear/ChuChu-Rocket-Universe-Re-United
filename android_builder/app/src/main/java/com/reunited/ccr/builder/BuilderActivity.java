@@ -49,6 +49,9 @@ public class BuilderActivity extends Activity {
     private static final String TAG = "ReUnitedBuilder";
     private static final String GAME_PKG = "com.reunited.ccr.unity";
     private static final int REQ_PICK_IPA = 2001;
+    private static final int REQ_PICK_CUT = 2004;
+    private Uri cutUri;
+    private Button cutButton;
     private static final int REQ_UNKNOWN_SOURCES = 2002;
     private static final int REQ_SAVE_APK = 2003;
     private static final long MIN_FREE_BYTES = 2_500_000_000L;
@@ -129,6 +132,7 @@ public class BuilderActivity extends Activity {
         descView = new TextView(this);
         descView.setText(
                 "Select your own iOS 1.3.0 .ipa to build and install the native 60 fps Android APK right on this device.\n\n"
+                + "For Cut Levels, first select a ZIP of the Mac 1.2.1 .app. Normal play only needs the IPA.\n\n"
                 + "First run downloads the Unity 2020.3.12f1 Android player from Unity's servers (~241 MB, cached for rebuilds). "
                 + "No copyrighted game files are included.");
         descView.setTextColor(Color.parseColor("#CFD6FF"));
@@ -136,11 +140,19 @@ public class BuilderActivity extends Activity {
         descView.setGravity(Gravity.CENTER);
         descView.setPadding(0, 0, 0, (int) (24 * dp));
         root.addView(descView);
+        cutButton = makeButton("Add Mac 1.2.1 ZIP (optional)", v -> {
+            if (cutUri == null) openPicker(REQ_PICK_CUT);
+            else {
+                cutUri = null;
+                cutButton.setText("Add Mac 1.2.1 ZIP (optional)");
+            }
+        });
+        root.addView(cutButton);
 
         buttons = new LinearLayout(this);
         buttons.setGravity(Gravity.CENTER);
 
-        pickButton = makeButton("Select iOS IPA", v -> openIpaPicker());
+        pickButton = makeButton("Select iOS IPA", v -> openPicker(REQ_PICK_IPA));
         buttons.addView(pickButton);
 
         installButton = makeButton("Install Game", v -> installBuiltApk());
@@ -272,6 +284,7 @@ public class BuilderActivity extends Activity {
         boolean hasApk = builtApk != null && builtApk.isFile();
         boolean hasGame = isGameInstalled();
         buttons.setVisibility(busy ? View.GONE : View.VISIBLE);
+        cutButton.setVisibility(busy ? View.GONE : View.VISIBLE);
         working.setVisibility(busy ? View.VISIBLE : View.GONE);
         installButton.setVisibility(hasApk ? View.VISIBLE : View.GONE);
         saveButton.setVisibility(hasApk ? View.VISIBLE : View.GONE);
@@ -294,12 +307,12 @@ public class BuilderActivity extends Activity {
         }
     }
 
-    private void openIpaPicker() {
+    private void openPicker(int request) {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
         try {
-            startActivityForResult(intent, REQ_PICK_IPA);
+            startActivityForResult(intent, request);
         } catch (ActivityNotFoundException e) {
             statusView.setText("No file picker available on this device.");
         }
@@ -380,7 +393,10 @@ public class BuilderActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
-        if (requestCode == REQ_PICK_IPA) {
+        if (requestCode == REQ_PICK_CUT) {
+            cutUri = data.getData();
+            cutButton.setText("Mac 1.2.1 selected (tap to remove)");
+        } else if (requestCode == REQ_PICK_IPA) {
             startBuild(data.getData(), null);
         } else if (requestCode == REQ_SAVE_APK) {
             exportApkToUri(data.getData());
@@ -415,6 +431,7 @@ public class BuilderActivity extends Activity {
 
         new Thread(() -> {
             File inputCopy = new File(getCacheDir(), "input.ipa");
+            File cutCopy = new File(getCacheDir(), "cut.zip");
             File unsignedApk = new File(new File(getFilesDir(), "output"), "unsigned.apk");
             try {
                 File ipaToUse = directIpa;
@@ -435,6 +452,7 @@ public class BuilderActivity extends Activity {
                 File workDir = new File(getCacheDir(), "build_work");
                 File unityCache = new File(getFilesDir(), "unity_cache");
 
+                if (cutUri != null) copyUriToFile(cutUri, cutCopy);
                 mod.callAttr(
                         "build_game_apk",
                         ipaToUse.getAbsolutePath(),
@@ -442,7 +460,7 @@ public class BuilderActivity extends Activity {
                         unityCache.getAbsolutePath(),
                         builderAssets.getAbsolutePath(),
                         unsignedApk.getAbsolutePath(),
-                        cb
+                        cb, cutUri == null ? null : cutCopy.getAbsolutePath()
                 );
 
                 updateProgress(0.97, "Signing APK with device-local key...");
@@ -474,6 +492,8 @@ public class BuilderActivity extends Activity {
                     statusView.setText("Build failed: " + msg);
                     refreshButtons();
                 });
+            } finally {
+                cutCopy.delete();
             }
         }, "ReUnitedBuilder").start();
     }

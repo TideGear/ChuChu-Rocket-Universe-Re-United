@@ -117,6 +117,7 @@ def build_apk(
     out_apk: Path | None = None,
     force_assets: bool = False,
     lan_host: str = "http://127.0.0.1:27890",
+    cut_mac: Path | None = None,
 ) -> Path:
     work_dir = ROOT / "work"
     out_dir = work_dir / "android_relink"
@@ -154,6 +155,10 @@ def build_apk(
 
     print("== 5/6 Convert iOS Data (Metal->GLES3 shaders, PVRTC->RGBA32 textures)")
     assets_dir = out_dir / "assets"
+    bundles = assets_dir / "AssetBundles/ios"
+    catalogue = bundles / "inapp_catalogue"
+    if not cut_mac and catalogue.is_file() and b'"cut_levels"' in catalogue.read_bytes():
+        force_assets = True  # Never carry an earlier import into a build without the companion.
     conv_report = out_dir / "conversion_report.json"
     if force_assets or not conv_report.is_file() or not (assets_dir / "bin/Data/globalgamemanagers").is_file():
         if assets_dir.exists():
@@ -164,6 +169,9 @@ def build_apk(
         for text in (assets_dir / "Language Strings").glob("*.bytes"):    # older conversions kept the iCloud message
             convert_ios_android.macho_patch.blank_untrue_texts(text)
 
+    if cut_mac:
+        from cut_import import add_levels
+        add_levels(cut_mac, bundles, workers=4, folder="Cut Levels")
     print("== 6/6 Package, zipalign (16 KB), and sign APK")
     stage = out_dir / "apk_stage"
     if stage.exists():

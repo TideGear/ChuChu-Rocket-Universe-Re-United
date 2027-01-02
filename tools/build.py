@@ -21,6 +21,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", choices=TARGETS)
     parser.add_argument("source", type=Path)
+    parser.add_argument("--cut-source", type=Path, help="Android/iOS: optional Mac 1.2.1 .app or .dmg for Cut Levels")
     parser.add_argument("--check", action="store_true", help="Only inspect compatibility")
     parser.add_argument("--apk", action="store_true", help="Android: build signed ARM64 native relink APK from iOS 1.3.0.")
     parser.add_argument("--relink", action="store_true", help="Android: build signed ARM64 native relink APK from iOS 1.3.0.")
@@ -30,6 +31,8 @@ def main():
     parser.add_argument("--framework", type=Path, default=None, help="iOS: pre-compiled arm64 ReUnitediOS.framework dir or binary (e.g. from CI).")
     parser.add_argument("--pack-ipa", action="store_true", help="iOS: pack unsigned Payload/ into ReUnited-iOS-Native.ipa for sideloading.")
     args = parser.parse_args()
+    if args.cut_source and args.target not in ("android", "ios"):
+        parser.error("--cut-source is for Android and iOS builds")
     if (args.apk or args.relink) and (args.target != "android" or args.check):
         parser.error("--apk/--relink require android without --check")
     try:
@@ -42,7 +45,8 @@ def main():
                 if args.check:
                     return 0
                 import build_android_relink
-                build_android_relink.build_apk(args.source)
+                from cut_import import find_mac_levels
+                build_android_relink.build_apk(args.source, cut_mac=find_mac_levels(args.source, args.cut_source))
                 return 0
             print("Unavailable.", TARGETS["android"], "See docs/roadmap.md.", file=sys.stderr)
             return 2
@@ -67,8 +71,10 @@ def main():
             if args.check:
                 return 0
             import patch_ios
+            from cut_import import find_mac_levels
             patch_ios.patch_ios(
                 args.source,
+                cut_mac=find_mac_levels(args.source, args.cut_source),
                 lan_host=args.lan_host,
                 inject_dylib=not args.no_dylib,
                 framework_path=args.framework,

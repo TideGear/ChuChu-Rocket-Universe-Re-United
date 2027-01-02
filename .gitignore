@@ -1,5 +1,6 @@
 # Never commit game data, Unity files or anything built from them: they belong to SEGA / Unity and are not redistributable.
 /Original Game Files/
+/Cut Levels/
 /work/
 /build/
 /gen/
